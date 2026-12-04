@@ -1,0 +1,63 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/CI-CD/" />
+  <Folder Name="/CI-CD/Workflows/">
+    <File Path=".github/workflows/build.yml" />
+    <File Path=".github/workflows/release.yml" />
+    <File Path=".github/workflows/stale.yml" />
+  </Folder>
+  <Folder Name="/Documentation/">
+    <File Path="CONTRIBUTING.md" />
+    <File Path="LICENSE" />
+    <File Path="README.md" />
+  </Folder>
+  <Folder Name="/Libraries/">
+    <Project Path="BlackSharp.HardwareMonitoring.ApplicationUpdates/BlackSharp.HardwareMonitoring.ApplicationUpdates.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="BlackSharp.HardwareMonitoring.Backend.BlackSharp/BlackSharp.HardwareMonitoring.Backend.BlackSharp.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="BlackSharp.HardwareMonitoring.Client/BlackSharp.HardwareMonitoring.Client.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="BlackSharp.HardwareMonitoring.Contracts/BlackSharp.HardwareMonitoring.Contracts.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="BlackSharp.HardwareMonitoring.DataAccess/BlackSharp.HardwareMonitoring.DataAccess.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="BlackSharp.HardwareMonitoring.Service/BlackSharp.HardwareMonitoring.Service.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+  <Folder Name="/Misc/">
+    <File Path=".editorconfig" />
+    <File Path=".gitattributes" />
+    <File Path=".gitignore" />
+    <File Path="Directory.Build.props" />
+  </Folder>
+  <Folder Name="/UnitTests/">
+    <File Path="UnitTests/CodeCoverage.runsettings" />
+    <Project Path="UnitTests/BlackSharp.HardwareMonitoring.ApplicationUpdates.Tests/BlackSharp.HardwareMonitoring.ApplicationUpdates.Tests.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="UnitTests/BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests/BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="UnitTests/BlackSharp.HardwareMonitoring.Client.Tests/BlackSharp.HardwareMonitoring.Client.Tests.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="UnitTests/BlackSharp.HardwareMonitoring.Contracts.Tests/BlackSharp.HardwareMonitoring.Contracts.Tests.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="UnitTests/BlackSharp.HardwareMonitoring.DataAccess.Tests/BlackSharp.HardwareMonitoring.DataAccess.Tests.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="UnitTests/BlackSharp.HardwareMonitoring.Service.Tests/BlackSharp.HardwareMonitoring.Service.Tests.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+</Solution>

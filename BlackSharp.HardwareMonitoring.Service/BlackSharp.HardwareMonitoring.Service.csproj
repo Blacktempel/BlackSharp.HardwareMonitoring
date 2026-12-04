@@ -1,0 +1,47 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net472;net481;netstandard2.0;net8.0;net9.0;net10.0;net11.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <Description>Reusable hardware monitoring service runtime and backend composition.</Description>
+    <Copyright>Florian K.</Copyright>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <PackageProjectUrl>https://github.com/Blacktempel/BlackSharp.HardwareMonitoring</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Blacktempel/BlackSharp.HardwareMonitoring</RepositoryUrl>
+    <PackageTags>blacksharp;hardware;monitoring;service;server;tcp;tls;remote;sensors;telemetry;hotplug;windows;linux</PackageTags>
+    <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
+    <PackageIcon>BlackSharpHardwareMonitoring.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)'=='net11.0'">
+    <Features>$(Features);runtime-async=on</Features>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BlackSharp.Core" Version="1.3.3" />
+    <PackageReference Include="BlackSharp.Platform.Startup" Version="1.3.3" />
+    <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
+    <PackageReference Include="System.Text.Json" Version="10.0.15" />
+    <PackageReference Include="System.Threading.Channels" Version="10.0.15" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BlackSharp.HardwareMonitoring.Contracts\BlackSharp.HardwareMonitoring.Contracts.csproj" />
+    <ProjectReference Include="..\BlackSharp.HardwareMonitoring.ApplicationUpdates\BlackSharp.HardwareMonitoring.ApplicationUpdates.csproj" />
+    <ProjectReference Include="..\BlackSharp.HardwareMonitoring.DataAccess\BlackSharp.HardwareMonitoring.DataAccess.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="$(AssemblyName).Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\Assets\BlackSharpHardwareMonitoring.png" Pack="true" PackagePath="\" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

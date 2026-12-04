@@ -1,0 +1,10 @@
+<Project>
+  <ItemGroup>
+    <PackageProject Include="../BlackSharp.HardwareMonitoring.*/*.csproj" />
+  </ItemGroup>
+
+  <Target Name="Pack">
+    <Error Condition="'@(PackageProject->Count())' != '6'" Text="Expected 6 packable projects, found @(PackageProject->Count())." />
+    <MSBuild Projects="@(PackageProject)" Targets="Pack" BuildInParallel="true" Properties="NoBuild=true" />
+  </Target>
+</Project>

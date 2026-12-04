@@ -1,0 +1,41 @@
+﻿<Project>
+  <PropertyGroup>
+    <BlackSharpUseLocalProjects Condition="'$(BlackSharpUseLocalProjects)' == '' and '$(SolutionName)' == 'BlackSharp.HardwareMonitoring.NuGet'">false</BlackSharpUseLocalProjects>
+    <BlackSharpUseLocalProjects Condition="'$(BlackSharpUseLocalProjects)' == ''">true</BlackSharpUseLocalProjects>
+    <BlackSharpVersionsDirectory>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)Versions/'))</BlackSharpVersionsDirectory>
+    <BlackSharpHardwareMonitoringVersionFile>$(BlackSharpVersionsDirectory)HARDWARE_MONITORING.VERSION</BlackSharpHardwareMonitoringVersionFile>
+    <BlackSharpHardwareMonitoringVersion Condition="Exists('$(BlackSharpHardwareMonitoringVersionFile)')">$([System.IO.File]::ReadAllText('$(BlackSharpHardwareMonitoringVersionFile)').Trim())</BlackSharpHardwareMonitoringVersion>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <Version>$(BlackSharpHardwareMonitoringVersion)</Version>
+    <Platforms>x64</Platforms>
+    <Platform Condition="'$(RuntimeIdentifier)' == 'win-x86' Or '$(PlatformTarget)' == 'x86'">x86</Platform>
+    <Platform Condition="'$(Platform)' != 'x86'">x64</Platform>
+    <PlatformTarget Condition="'$(Platform)' == 'x86' Or '$(RuntimeIdentifier)' == 'win-x86'">x86</PlatformTarget>
+    <PlatformTarget Condition="'$(Platform)' != 'x86' And '$(RuntimeIdentifier)' != 'win-x86'">x64</PlatformTarget>
+  </PropertyGroup>
+
+  <Target Name="ValidateBlackSharpHardwareMonitoringVersion"
+          BeforeTargets="PrepareForBuild;Pack"
+          Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <Error Condition="!Exists('$(BlackSharpHardwareMonitoringVersionFile)')"
+           Text="The hardware monitoring version file '$(BlackSharpHardwareMonitoringVersionFile)' does not exist." />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(BlackSharpHardwareMonitoringVersion)', '^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'))"
+           Text="The hardware monitoring version '$(BlackSharpHardwareMonitoringVersion)' in '$(BlackSharpHardwareMonitoringVersionFile)' is not a valid semantic version." />
+  </Target>
+
+  <PropertyGroup Condition="'$(BlackSharpSingleFilePackage)' == 'true'">
+    <PublishSingleFile>true</PublishSingleFile>
+    <PublishSelfContained>true</PublishSelfContained>
+    <SelfContained>true</SelfContained>
+    <UseAppHost>true</UseAppHost>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <IncludeAllContentForSelfExtract>false</IncludeAllContentForSelfExtract>
+    <PublishTrimmed>false</PublishTrimmed>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <PublishDocumentationFile>false</PublishDocumentationFile>
+  </PropertyGroup>
+</Project>

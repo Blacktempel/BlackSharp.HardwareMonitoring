@@ -1,0 +1,287 @@
+﻿name: Build
+
+on:
+  push:
+    branches: ['master']
+  pull_request:
+    branches: ['master']
+  workflow_dispatch:
+    inputs:
+      upload_build_artifacts:
+        description: Create and upload all build artifacts
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      upload_build_artifacts:
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_call' }}
+
+env:
+  CONFIGURATION: Release
+  PLATFORM: x64
+  TEST_FRAMEWORKS: net8.0 net9.0 net10.0 net11.0
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  BlackSharpUseLocalProjects: 'false'
+
+jobs:
+  windows:
+    name: Windows x64 build and tests
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - &setup-test-dotnet
+        name: Set up .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+          check-latest: false
+          skip-lts-prepass: true
+
+      - &install-test-runtimes
+        name: Install missing .NET test runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtimes=$(dotnet --list-runtimes)
+          extension=sh
+          if [[ "$RUNNER_OS" == 'Windows' ]]; then extension=ps1; fi
+          installer="$RUNNER_TEMP/dotnet-install-test-runtime.$extension"
+
+          # Install the runtime for each test target that the active dotnet host cannot find.
+          for framework in $TEST_FRAMEWORKS; do
+            channel=${framework#net}
+            pattern="^Microsoft\.NETCore\.App ${channel%.*}\.${channel#*.}\.[0-9]+ "
+            if grep -Eq "$pattern" <<< "$runtimes"; then
+              continue
+            fi
+            if [[ ! -f "$installer" ]]; then
+              curl -fsSL --retry 3 "https://raw.githubusercontent.com/dotnet/install-scripts/da3ce11ba63f3dbb0fb835d41bda2665d5c48e84/src/dotnet-install.$extension" -o "$installer"
+            fi
+            if [[ "$extension" == 'ps1' ]]; then
+              pwsh -NoProfile -NonInteractive -File "$installer" -Runtime dotnet -Channel "$channel" -InstallDir "$DOTNET_ROOT" -NoPath -SkipNonVersionedFiles
+            else
+              bash "$installer" --runtime dotnet --channel "$channel" --install-dir "$DOTNET_ROOT" --no-path --skip-non-versioned-files
+            fi
+            runtimes=$(dotnet --list-runtimes)
+            if ! grep -Eq "$pattern" <<< "$runtimes"; then
+              echo "::error::The active dotnet host cannot find the .NET $channel runtime."
+              exit 1
+            fi
+          done
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets', '**/packages.config', 'Versions/*.VERSION') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore
+        shell: pwsh
+        run: >-
+          dotnet restore .\BlackSharp.HardwareMonitoring.NuGet.slnx
+          --property:Configuration=$env:CONFIGURATION
+          --property:Platform=$env:PLATFORM
+          --property:PlatformTarget=x64
+          --property:GeneratePackageOnBuild=false
+
+      - name: Build
+        shell: pwsh
+        run: >-
+          dotnet build .\BlackSharp.HardwareMonitoring.NuGet.slnx
+          --configuration $env:CONFIGURATION
+          --no-restore
+          --property:Platform=$env:PLATFORM
+          --property:PlatformTarget=x64
+          --property:GeneratePackageOnBuild=false
+
+      - name: Test
+        shell: pwsh
+        run: |
+          $testProjects = @(
+            Get-ChildItem -LiteralPath .\UnitTests -Recurse -Filter '*.csproj' -File |
+              Sort-Object FullName
+          )
+          if ($testProjects.Count -ne 6) {
+            throw "Expected 6 test projects, found $($testProjects.Count)."
+          }
+
+          $failures = [System.Collections.Generic.List[string]]::new()
+
+          # Locate the test assemblies.
+          foreach ($framework in (('net472 net481 ' + $env:TEST_FRAMEWORKS) -split ' ')) {
+            $assemblies = [System.Collections.Generic.List[string]]::new()
+
+            foreach ($project in $testProjects) {
+              $outputDirectory = Join-Path $project.DirectoryName "bin\$env:PLATFORM\$env:CONFIGURATION\$framework"
+              $assemblyName = $project.BaseName + '.dll'
+              $matches = @(
+                Get-ChildItem -LiteralPath $outputDirectory -Recurse -Filter $assemblyName -File -ErrorAction SilentlyContinue |
+                  Where-Object { $_.FullName -notmatch '[\\/](ref|refint)[\\/]' }
+              )
+
+              if ($matches.Count -ne 1) {
+                $failures.Add("$framework $($project.BaseName) assembly discovery")
+                continue
+              }
+
+              $assemblies.Add($matches[0].FullName)
+            }
+
+            if ($assemblies.Count -gt 0) {
+              dotnet vstest @assemblies /Platform:x64 /Parallel -- RunConfiguration.TreatNoTestsAsError=true
+
+              if ($LASTEXITCODE -ne 0) {
+                $failures.Add("$framework tests")
+              }
+            }
+          }
+
+          if ($failures.Count -gt 0) {
+            throw "Unit tests failed: $($failures -join ', ')."
+          }
+
+      - name: Pack NuGet packages
+        if: ${{ inputs.upload_build_artifacts }}
+        shell: pwsh
+        env:
+          NUGET_OUTPUT_DIRECTORY: ${{ runner.temp }}\NuGet
+        run: |
+          dotnet msbuild .\.github\Pack.proj -m -t:Pack `
+            "-p:Configuration=$env:CONFIGURATION" `
+            "-p:Platform=$env:PLATFORM" `
+            -p:PlatformTarget=x64 `
+            "-p:PackageOutputPath=$env:NUGET_OUTPUT_DIRECTORY" `
+            -p:BlackSharpUseLocalProjects=false `
+            -p:GeneratePackageOnBuild=false
+
+          if ($LASTEXITCODE -ne 0) {
+            throw 'NuGet pack failed.'
+          }
+
+          $packages = @(Get-ChildItem -LiteralPath $env:NUGET_OUTPUT_DIRECTORY -Filter '*.nupkg' -File)
+          if ($packages.Count -ne 6) {
+            throw "Expected 6 NuGet packages, but found $($packages.Count)."
+          }
+
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          & "$env:ProgramFiles\7-Zip\7z.exe" a -t7z -m0=LZMA2 -mx=9 -ms=on BlackSharp.HardwareMonitoring-NuGet.7z 'NuGet\*.nupkg'
+
+          if ($LASTEXITCODE -ne 0) {
+            throw 'NuGet package archiving failed.'
+          }
+
+      - name: Upload NuGet package candidates
+        if: ${{ inputs.upload_build_artifacts }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          path: ${{ runner.temp }}/BlackSharp.HardwareMonitoring-NuGet.7z
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+  linux:
+    name: Ubuntu x64 build and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - *setup-test-dotnet
+      - *install-test-runtimes
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets', '**/packages.config', 'Versions/*.VERSION') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore
+        shell: bash
+        run: >-
+          dotnet restore ./BlackSharp.HardwareMonitoring.NuGet.slnx
+          --property:Configuration=$CONFIGURATION
+          --property:Platform=$PLATFORM
+          --property:PlatformTarget=x64
+          --property:GeneratePackageOnBuild=false
+
+      - name: Build libraries and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          read -r -a frameworks <<< "$TEST_FRAMEWORKS"
+          target_frameworks="$(IFS=';'; echo "${frameworks[*]}")"
+
+          dotnet build ./BlackSharp.HardwareMonitoring.NuGet.slnx \
+            --configuration "$CONFIGURATION" \
+            --no-restore \
+            "-p:\"TargetFrameworks=$target_frameworks\"" \
+            --property:Platform="$PLATFORM" \
+            --property:PlatformTarget=x64 \
+            --property:GeneratePackageOnBuild=false
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          mapfile -d '' test_projects < <(
+            find ./UnitTests -type f -name '*.csproj' -print0 | sort -z
+          )
+          if [[ ${#test_projects[@]} -ne 6 ]]; then
+            echo "::error::Expected 6 test projects, found ${#test_projects[@]}."
+            exit 1
+          fi
+
+          failed=0
+
+          read -r -a frameworks <<< "$TEST_FRAMEWORKS"
+
+          # Collect and run the test assemblies for each target framework.
+          for framework in "${frameworks[@]}"; do
+            assemblies=()
+
+            for project in "${test_projects[@]}"; do
+              project_directory=$(dirname "$project")
+              assembly_name="$(basename "$project" .csproj).dll"
+              mapfile -t matches < <(
+                find "$project_directory/bin/$PLATFORM/$CONFIGURATION/$framework" \
+                  -type f -name "$assembly_name" \
+                  ! -path '*/ref/*' ! -path '*/refint/*' 2>/dev/null
+              )
+
+              if [[ ${#matches[@]} -ne 1 ]]; then
+                echo "::error::Expected one $assembly_name for $framework, found ${#matches[@]}."
+                failed=1
+                continue
+              fi
+
+              assemblies+=("${matches[0]}")
+            done
+
+            if [[ ${#assemblies[@]} -gt 0 ]]; then
+              if ! dotnet vstest "${assemblies[@]}" /Platform:x64 /Parallel -- RunConfiguration.TreatNoTestsAsError=true; then
+                failed=1
+              fi
+            fi
+          done
+
+          exit "$failed"
