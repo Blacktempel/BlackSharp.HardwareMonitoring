@@ -64,9 +64,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
 
                 options.Enabled = true;
 
+                var observationTime = DateTime.UtcNow;
+
                 recorder.UpdateOptions(options);
-                recorder.Record(snapshot);
-                recorder.Record(snapshot);
+                recorder.Record(snapshot, TimeSpan.Zero, observationTime);
+                recorder.Record(snapshot, TimeSpan.FromMilliseconds(1), observationTime.AddMilliseconds(1));
 
                 await recorder.StopAsync();
 
@@ -77,8 +79,8 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
                 var readings = await recorder.ReadAsync(
                     "device",
                     "temperature",
-                    DateTime.UtcNow.AddMinutes(-1),
-                    DateTime.UtcNow.AddMinutes(1),
+                    observationTime.AddMinutes(-1),
+                    observationTime.AddMinutes(1),
                     16,
                     CancellationToken.None);
 
@@ -192,7 +194,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
             var options = new SensorHistoryRecordingOptions
             {
                 Enabled          = true,
-                SamplingInterval = SensorHistoryRecordingOptions.MinimumSamplingInterval,
+                SamplingInterval = TimeSpan.FromMilliseconds(200),
             };
 
             var snapshots = Enumerable.Range(0, 5)
@@ -218,32 +220,29 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
                     directory,
                     null);
 
+                var start = DateTime.UtcNow;
+
                 // Act
-                recorder.Record(snapshots[0]);
-                await Task.Delay(10);
-                recorder.Record(snapshots[0]);
+                recorder.Record(snapshots[0], TimeSpan.Zero, start);
+                recorder.Record(snapshots[0], TimeSpan.FromMilliseconds(10), start.AddMilliseconds(10));
 
                 recorder.UpdateServiceUpdateInterval(TimeSpan.FromMilliseconds(100));
-                recorder.Record(snapshots[1]);
+                recorder.Record(snapshots[1], TimeSpan.FromMilliseconds(10), start.AddMilliseconds(10));
+                recorder.Record(snapshots[2], TimeSpan.FromMilliseconds(110), start.AddMilliseconds(110));
 
-                await Task.Delay(150);
-                recorder.Record(snapshots[2]);
-
-                await Task.Delay(40);
                 options.FollowServiceUpdateInterval = false;
                 recorder.UpdateOptions(options);
 
-                recorder.Record(snapshots[3]);
-                await Task.Delay(150);
-
-                recorder.Record(snapshots[4]);
+                recorder.Record(snapshots[3], TimeSpan.FromMilliseconds(150), start.AddMilliseconds(150));
+                recorder.Record(snapshots[4], TimeSpan.FromMilliseconds(300), start.AddMilliseconds(300));
+                recorder.Record(snapshots[4], TimeSpan.FromMilliseconds(350), start.AddMilliseconds(350));
                 await recorder.StopAsync();
 
                 var readings = await recorder.ReadAsync(
                     "device",
                     "temperature",
-                    DateTime.UtcNow.AddMinutes(-1),
-                    DateTime.UtcNow.AddMinutes(1),
+                    start,
+                    start.AddSeconds(1),
                     16,
                     CancellationToken.None);
 

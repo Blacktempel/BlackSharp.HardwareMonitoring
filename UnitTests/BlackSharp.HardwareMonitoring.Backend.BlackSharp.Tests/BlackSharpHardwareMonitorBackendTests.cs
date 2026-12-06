@@ -36,7 +36,83 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
     [DoNotParallelize]
     public sealed class BlackSharpHardwareMonitorBackendTests
     {
+        #region Fields
+
+        /// <summary>
+        /// The temporary configuration and log directory for the current test.
+        /// </summary>
+        private string _testDirectory;
+
+        /// <summary>
+        /// The hardware log directory active at test setup.
+        /// </summary>
+        private string _originalHardwareLogDirectory;
+
+        /// <summary>
+        /// The hardware log severity active at test setup.
+        /// </summary>
+        private LogLevel _originalHardwareLogLevel;
+
+        /// <summary>
+        /// The driver log file active at test setup.
+        /// </summary>
+        private string _originalDriverLogFilePath;
+
+        /// <summary>
+        /// The driver log severity active at test setup.
+        /// </summary>
+        private LogLevel _originalDriverLogLevel;
+
+        /// <summary>
+        /// The driver I/O control logging setting active at test setup.
+        /// </summary>
+        private bool _originalDriverIoctlLoggingEnabled;
+
+        #endregion
+
         #region Public
+
+        /// <summary>
+        /// Saves the current log settings and assigns test-specific log paths.
+        /// </summary>
+        [TestInitialize]
+        public void InitializeLogging()
+        {
+            var hardwareLogger = HardwareAssemblyLogging.GetLogger("BlackSharp.Hardware");
+
+            _originalHardwareLogDirectory      = Path.GetDirectoryName(hardwareLogger.FilePath);
+            _originalHardwareLogLevel          = hardwareLogger.LogLevel;
+            _originalDriverLogFilePath         = DriverLog.Logger.FilePath;
+            _originalDriverLogLevel            = DriverLog.LogLevel;
+            _originalDriverIoctlLoggingEnabled = DriverLog.IoctlLoggingEnabled;
+
+            _testDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+
+            Directory.CreateDirectory(_testDirectory);
+
+            HardwareAssemblyLogging.ConfigureLogDirectory(Path.Combine(_testDirectory, HardwareAssemblyLogging.LogDirectoryName));
+            DriverLog.ConfigureFilePath(Path.Combine(_testDirectory, DriverLog.LogFileName));
+        }
+
+        /// <summary>
+        /// Restores the saved log settings and removes the test directory.
+        /// </summary>
+        [TestCleanup]
+        public void CleanupLogging()
+        {
+            HardwareAssemblyLogging.ConfigureLogDirectory(_originalHardwareLogDirectory);
+            HardwareAssemblyLogging.SetLogLevel(_originalHardwareLogLevel);
+
+            DriverLog.ConfigureFilePath(_originalDriverLogFilePath);
+
+            DriverLog.LogLevel            = _originalDriverLogLevel;
+            DriverLog.IoctlLoggingEnabled = _originalDriverIoctlLoggingEnabled;
+
+            if (Directory.Exists(_testDirectory))
+            {
+                Directory.Delete(_testDirectory, recursive: true);
+            }
+        }
 
         /// <summary>
         /// Verifies that each known hardware assembly has a stable, distinct log file and a live severity threshold.
@@ -53,7 +129,12 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
             };
 
             var fileNames = assemblies.Select(name => HardwareAssemblyLogging.GetFileName("BlackSharp.Hardware." + name)).ToArray();
-            var options   = new HardwareMonitorServiceOptions { LogLevel = LogLevel.Error };
+
+            var options   = new HardwareMonitorServiceOptions
+            {
+                ConfigurationPath = Path.Combine(_testDirectory, HardwareMonitorConfigurationPaths.ServiceSettingsFileName),
+                LogLevel          = LogLevel.Error,
+            };
 
             // Act
             using var backend = new BlackSharpHardwareMonitorBackend(options);
@@ -331,20 +412,23 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
         [TestMethod]
         public void FactoryAndConfigurationExposeExpectedBehavior()
         {
-            // Act and assert
+            // Arrange
             var factory = new BlackSharpHardwareMonitorBackendFactory();
             var options = new HardwareMonitorServiceOptions
             {
+                ConfigurationPath    = Path.Combine(_testDirectory, HardwareMonitorConfigurationPaths.ServiceSettingsFileName),
                 HardwareOptions      = CreateDisabledOptions(),
                 IncludeHiddenSensors = true,
                 RediscoveryInterval  = TimeSpan.FromSeconds(10),
             };
 
+            // Act
+            using var backend = (BlackSharpHardwareMonitorBackend)factory.Create(options);
+
+            // Assert
             Assert.AreEqual(BlackSharpHardwareMonitorBackend.BackendID, factory.ID);
 
             Assert.ThrowsExactly<ArgumentNullException>(() => factory.Create(null));
-
-            using var backend = (BlackSharpHardwareMonitorBackend)factory.Create(options);
 
             Assert.AreEqual(BlackSharpHardwareMonitorBackend.BackendID, backend.ID                 );
             Assert.AreEqual(TimeSpan.FromSeconds(10)                  , backend.RediscoveryInterval);

@@ -449,7 +449,19 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
         /// </summary>
         /// <param name="cancellationToken">Stops the service runtime.</param>
         /// <returns>A task that completes when the server run loop and its cleanup finish.</returns>
-        public async Task RunAsync(CancellationToken cancellationToken)
+        public Task RunAsync(CancellationToken cancellationToken) => RunAsync(cancellationToken, false);
+
+        #endregion
+
+        #region Internal
+
+        /// <summary>
+        /// Runs the service with an optional OS-assigned TCP port.
+        /// </summary>
+        /// <param name="cancellationToken">Stops the service runtime.</param>
+        /// <param name="useEphemeralTcpPort">Whether to bind TCP to an available port selected by the OS.</param>
+        /// <returns>A task that completes when the server run loop and its cleanup finish.</returns>
+        internal async Task RunAsync(CancellationToken cancellationToken, bool useEphemeralTcpPort)
         {
             ValidateOptions();
 
@@ -471,10 +483,16 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
 
             if (_options.AllowRemoteConnections)
             {
-                _listener = new TcpListener(IPAddress.IPv6Any, _options.Port);
+                _listener = new TcpListener(IPAddress.IPv6Any, useEphemeralTcpPort ? 0 : _options.Port);
                 _listener.Server.DualMode = true;
 
                 _listener.Start();
+
+                if (useEphemeralTcpPort)
+                {
+                    _options.Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+                }
+
                 _logger.Log(LogLevel.Info, nameof(HardwareMonitorTcpServer),
                     $"TCP listener started: endpoint={_listener.LocalEndpoint}, TLS={_options.UseTLS}.");
             }
@@ -569,6 +587,28 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
         }
 
         /// <summary>
+        /// Rejects changes to TCP access by sessions that lack the local role.
+        /// </summary>
+        /// <param name="hasLocalRole">Whether the session has the local role.</param>
+        /// <param name="currentValue">The current remote-access setting.</param>
+        /// <param name="requestedValue">The requested remote-access setting.</param>
+        /// <exception cref="UnauthorizedAccessException">A session without the local role requests a setting change.</exception>
+        internal static void EnsureRemoteConnectionAccessCanBeChanged(
+            bool hasLocalRole,
+            bool currentValue,
+            bool requestedValue)
+        {
+            if (!hasLocalRole && requestedValue != currentValue)
+            {
+                throw new UnauthorizedAccessException("Remote clients cannot change remote connection access.");
+            }
+        }
+
+        #endregion
+
+        #region Private
+
+        /// <summary>
         /// Dispatches accepted TCP connections within the network connection budget.
         /// </summary>
         /// <param name="serverToken">Cancels the accept loop.</param>
@@ -635,32 +675,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
                 }
             }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
-
-        #endregion
-
-        #region Internal
-
-        /// <summary>
-        /// Rejects changes to TCP access by sessions that lack the local role.
-        /// </summary>
-        /// <param name="hasLocalRole">Whether the session has the local role.</param>
-        /// <param name="currentValue">The current remote-access setting.</param>
-        /// <param name="requestedValue">The requested remote-access setting.</param>
-        /// <exception cref="UnauthorizedAccessException">A session without the local role requests a setting change.</exception>
-        internal static void EnsureRemoteConnectionAccessCanBeChanged(
-            bool hasLocalRole,
-            bool currentValue,
-            bool requestedValue)
-        {
-            if (!hasLocalRole && requestedValue != currentValue)
-            {
-                throw new UnauthorizedAccessException("Remote clients cannot change remote connection access.");
-            }
-        }
-
-        #endregion
-
-        #region Private
 
         /// <summary>
         /// Checks whether IPC or the current TCP configuration permits the connection.

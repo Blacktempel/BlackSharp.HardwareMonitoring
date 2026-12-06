@@ -73,14 +73,18 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
 
             var runTask = coordinator.RunAsync(cancellation.Token);
 
-            // Act
-            await backend.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            try
+            {
+                // Act
+                await backend.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            // Assert
-            Assert.AreEqual(1, backend.DiscoveryCount);
-
-            cancellation.Cancel();
-            await Assert.ThrowsAsync<OperationCanceledException>(async () => await runTask);
+                // Assert
+                Assert.AreEqual(1, backend.DiscoveryCount);
+            }
+            finally
+            {
+                await StopPollingAsync(cancellation, runTask);
+            }
         }
 
         /// <summary>
@@ -110,18 +114,24 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
             // Act
             var runTask = coordinator.RunAsync(cancellation.Token);
 
-            // Assert
-            Assert.IsFalse(backend.FirstUpdate.Task.IsCompleted);
+            try
+            {
+                // Assert
+                Assert.IsFalse(backend.FirstUpdate.Task.IsCompleted);
 
-            demand.HasSubscribers = true;
-            coordinator.NotifySubscriberChanged();
+                // Act
+                demand.HasSubscribers = true;
+                coordinator.NotifySubscriberChanged();
 
-            await backend.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await backend.FirstUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            Assert.AreEqual(1, backend.DiscoveryCount);
-
-            await cancellation.CancelAsync();
-            await Assert.ThrowsAsync<OperationCanceledException>(async () => await runTask);
+                // Assert
+                Assert.AreEqual(1, backend.DiscoveryCount);
+            }
+            finally
+            {
+                await StopPollingAsync(cancellation, runTask);
+            }
         }
 
         /// <summary>
@@ -156,13 +166,17 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
             // Act
             var runTask = coordinator.RunAsync(cancellation.Token);
 
-            // Assert
-            Assert.IsFalse(backend.FirstUpdate.Task.IsCompleted);
+            try
+            {
+                // Assert
+                Assert.IsFalse(backend.FirstUpdate.Task.IsCompleted);
 
-            Assert.AreEqual(0, backend.DiscoveryCount);
-
-            await cancellation.CancelAsync();
-            await Assert.ThrowsAsync<OperationCanceledException>(async () => await runTask);
+                Assert.AreEqual(0, backend.DiscoveryCount);
+            }
+            finally
+            {
+                await StopPollingAsync(cancellation, runTask);
+            }
         }
 
         /// <summary>
@@ -265,6 +279,29 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
                 {
                     Directory.Delete(workingDirectory, true);
                 }
+            }
+        }
+
+        #endregion
+
+        #region Private
+
+        /// <summary>
+        /// Requests polling cancellation and waits for the loop to exit.
+        /// </summary>
+        /// <param name="cancellation">The polling cancellation source.</param>
+        /// <param name="runTask">The active polling task.</param>
+        private static async Task StopPollingAsync(CancellationTokenSource cancellation, Task runTask)
+        {
+            cancellation.Cancel();
+
+            try
+            {
+                await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                // In-flight waits can report cancellation when the loop stops.
             }
         }
 

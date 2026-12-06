@@ -35,6 +35,8 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.Transport
             using var sampleObservation = timeout.Token.Register(() => sampleReceived.TrySetCanceled());
             listener.Start();
 
+            using var stopAccept = timeout.Token.Register(listener.Stop);
+
             var serverTask = RunProcessCpuSampleServerAsync(listener, sampleReceived, sendLateSample.Task, timeout.Token);
 
             try
@@ -65,7 +67,7 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.Transport
             finally
             {
                 sendLateSample.TrySetResult(true);
-                listener.Stop();
+                await StopTestServerAsync(timeout, serverTask);
             }
         }
 
@@ -176,6 +178,8 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.Transport
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
 
+            using var stopAccept = timeout.Token.Register(listener.Stop);
+
             var interval         = TimeSpan.FromMilliseconds(40);
             var lastSnapshotDate = new DateTime(2026, 12, 2, 14, 0, 0, DateTimeKind.Utc);
             var newSnapshotDate  = lastSnapshotDate.AddMinutes(1);
@@ -214,14 +218,15 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.Transport
 
                 Assert.AreEqual(1L, restored.SnapshotRevision);
                 Assert.AreEqual(newSnapshotDate, restored.TimestampUtc);
+
+                finishServer.TrySetResult(true);
+                await serverTask;
             }
             finally
             {
                 finishServer.TrySetResult(true);
-                listener.Stop();
+                await StopTestServerAsync(timeout, serverTask);
             }
-
-            await serverTask;
         }
 
         /// <summary>
@@ -475,44 +480,60 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.Transport
             HardwareMonitorProtocolMessage requestResponse,
             Func<int, Task> clientAction)
         {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var listener = new TcpListener(IPAddress.Loopback, 0);
+
+            listener.Start();
+
+            using var stopAccept = timeout.Token.Register(listener.Stop);
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+            var serverTask = Task.Run(async () =>
+            {
+                using var serverClient = await listener.AcceptTcpClientAsync();
+                using var stream       = serverClient.GetStream();
+                using var stopClient   = timeout.Token.Register(serverClient.Dispose);
+                var helloRequest       = await HardwareMonitorProtocolStream.ReadMessageAsync(stream, timeout.Token);
+
+                helloResponse.RequestID = helloRequest.RequestID;
+                await HardwareMonitorProtocolStream.WriteMessageAsync(stream, helloResponse, timeout.Token);
+
+                if (requestResponse != null)
+                {
+                    var request = await HardwareMonitorProtocolStream.ReadMessageAsync(stream, timeout.Token);
+                    requestResponse.RequestID = request.RequestID;
+                    await HardwareMonitorProtocolStream.WriteMessageAsync(stream, requestResponse, timeout.Token);
+                }
+            });
 
             try
             {
-                listener.Start();
-                var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-
-                var serverTask = Task.Run(async () =>
-                {
-                    using var serverClient = await listener.AcceptTcpClientAsync();
-                    using var stream       = serverClient.GetStream();
-                    var helloRequest       = await HardwareMonitorProtocolStream.ReadMessageAsync(stream, CancellationToken.None);
-                    helloResponse.RequestID = helloRequest.RequestID;
-                    await HardwareMonitorProtocolStream.WriteMessageAsync(stream, helloResponse, CancellationToken.None);
-
-                    if (requestResponse != null)
-                    {
-                        var request = await HardwareMonitorProtocolStream.ReadMessageAsync(stream, CancellationToken.None);
-                        requestResponse.RequestID = request.RequestID;
-                        await HardwareMonitorProtocolStream.WriteMessageAsync(stream, requestResponse, CancellationToken.None);
-                    }
-                });
-
                 await clientAction(port);
-
-                using var timeoutSource = new CancellationTokenSource();
-                var timeoutTask         = Task.Delay(TimeSpan.FromSeconds(10), timeoutSource.Token);
-                if (await Task.WhenAny(serverTask, timeoutTask) != serverTask)
-                {
-                    throw new TimeoutException();
-                }
-
-                timeoutSource.Cancel();
                 await serverTask;
             }
             finally
             {
-                listener.Stop();
+                await StopTestServerAsync(timeout, serverTask);
+            }
+        }
+
+        /// <summary>
+        /// Cancels server I/O and drains the server task.
+        /// </summary>
+        /// <param name="cancellation">The server I/O cancellation source.</param>
+        /// <param name="serverTask">The server task to drain.</param>
+        private static async Task StopTestServerAsync(
+            CancellationTokenSource cancellation, Task serverTask)
+        {
+            cancellation.Cancel();
+
+            try
+            {
+                await serverTask;
+            }
+            catch
+            {
+                // Preserve the exception from the test body during cleanup.
             }
         }
 

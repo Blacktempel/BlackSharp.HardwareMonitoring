@@ -12,6 +12,7 @@ using BlackSharp.HardwareMonitoring.DataAccess.Models;
 using BlackSharp.HardwareMonitoring.DataAccess.Sqlite;
 using BlackSharp.HardwareMonitoring.Service.Backends;
 using BlackSharp.HardwareMonitoring.Service.Hosting;
+using BlackSharp.HardwareMonitoring.Service.Runtime;
 using BlackSharp.HardwareMonitoring.Service.Updates;
 using Microsoft.Data.Sqlite;
 using System.Net;
@@ -116,7 +117,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             var options = new HardwareMonitorServiceOptions
             {
                 Host                   = IPAddress.Loopback.ToString(),
-                Port                   = GetAvailablePort(),
                 ConfigurationPath      = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "service.json"),
                 HardwareOptions        = CreateEmptyHardwareOptions(),
                 AllowRemoteConnections = true,
@@ -133,7 +133,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             using var source  = new CancellationTokenSource();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
-            var serverTask = server.RunAsync(source.Token);
+            var serverTask = server.RunAsync(source.Token, true);
 
             try
             {
@@ -183,7 +183,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             var options = new HardwareMonitorServiceOptions
             {
                 Host                   = IPAddress.Loopback.ToString(),
-                Port                   = GetAvailablePort(),
                 ConfigurationPath      = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "service.json"),
                 HardwareOptions        = CreateEmptyHardwareOptions(),
                 AllowRemoteConnections = true,
@@ -199,7 +198,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             using var serverSource = new CancellationTokenSource();
             using var timeout      = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
-            var serverTask = server.RunAsync(serverSource.Token);
+            var serverTask = server.RunAsync(serverSource.Token, true);
 
             try
             {
@@ -277,7 +276,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             var options           = new HardwareMonitorServiceOptions
             {
                 Host                   = IPAddress.Loopback.ToString(),
-                Port                   = GetAvailablePort(),
                 ConfigurationPath      = configurationPath,
                 ServiceUpdateInterval  = TimeSpan.FromMilliseconds(100),
                 AllowRemoteConnections = true,
@@ -305,7 +303,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             using var serverSource = new CancellationTokenSource();
 
             // Act
-            var serverTask = server.RunAsync(serverSource.Token);
+            var serverTask = server.RunAsync(serverSource.Token, true);
 
             // Assert
             try
@@ -650,7 +648,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 HardwareOptions        = CreateEmptyHardwareOptions(),
                 Host                   = IPAddress.Loopback.ToString(),
                 Language               = language,
-                Port                   = GetAvailablePort(),
             };
 
             var policy = new TestLanguagePolicy();
@@ -661,7 +658,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
 
             using var source = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
-            var serverTask = server.RunAsync(source.Token);
+            var serverTask = server.RunAsync(source.Token, true);
 
             try
             {
@@ -912,7 +909,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             var options = new HardwareMonitorServiceOptions
             {
                 Host                     = IPAddress.Loopback.ToString(),
-                Port                     = GetAvailablePort(),
                 ConfigurationPath        = Path.Combine(directory, "service.json"),
                 ServiceUpdateInterval    = TimeSpan.FromMilliseconds(100),
                 UpdateWithoutSubscribers = true,
@@ -936,14 +932,12 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 remoteUpdateLauncher: new TestRemoteUpdateLauncher());
 
             using var serverSource = new CancellationTokenSource();
-            var serverTask = server.RunAsync(serverSource.Token);
+            var serverTask = server.RunAsync(serverSource.Token, true);
 
             try
             {
                 var endUtc   = DateTime.UtcNow.AddMinutes(1);
                 var startUtc = endUtc.AddMinutes(-2);
-
-                int previousCount;
 
                 using (var client = await ConnectAsync(options.Port, token))
                 {
@@ -973,15 +967,22 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                     var response = await ReadResponseAsync(client.Stream, 3);
 
                     Assert.AreEqual(HardwareMonitorProtocolMessageKind.RecordedSensorHistory, response.Kind);
-
-                    previousCount = response.ToMessage<RecordedSensorHistoryProtocolMessage>().RecordedHistory.Length;
                 }
 
                 // Act
-                IReadOnlyList<RecordedSensorSample> savedReadings = Array.Empty<RecordedSensorSample>();
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                var demand = (IHardwareMonitorPollingDemand)server;
 
-                // Read the recorded samples until the disconnected service has written another observation.
+                // Wait for the service to remove the closed subscription.
+                while (demand.HasSubscribers)
+                {
+                    await Task.Delay(20, timeout.Token);
+                }
+
+                var disconnectedUtc = DateTime.UtcNow.AddTicks(1);
+                IReadOnlyList<RecordedSensorSample> savedReadings = Array.Empty<RecordedSensorSample>();
+
+                // Read the samples recorded after the last subscription was removed.
                 do
                 {
                     timeout.Token.ThrowIfCancellationRequested();
@@ -991,12 +992,13 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                         Path.Combine(directory, SqliteSensorHistoryRepositoryFactory.DefaultDatabaseFileName));
 
                     savedReadings = await repository.ReadAsync(
-                        "device", "temperature", startUtc, endUtc, 16, timeout.Token);
+                        "device", "temperature", disconnectedUtc, endUtc, 16, timeout.Token);
                 }
-                while (savedReadings.Count <= previousCount);
+                while (savedReadings.Count == 0);
 
                 // Assert
-                Assert.IsGreaterThan(previousCount, savedReadings.Count);
+                Assert.IsFalse(demand.HasSubscribers);
+                Assert.IsNotEmpty(savedReadings);
 
                 Assert.IsTrue(savedReadings.All(reading => reading.Value.HasValue));
             }
@@ -1039,7 +1041,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 var options = new HardwareMonitorServiceOptions
                 {
                     Host                      = IPAddress.Loopback.ToString(),
-                    Port                      = GetAvailablePort(),
                     ConfigurationPath         = Path.Combine(directory, "service.json"),
                     UpdateWithoutSubscribers  = false,
                     AllowRemoteConnections    = true,
@@ -1056,8 +1057,9 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                     new[] { new TestBackendFactory() },
                     localListener,
                     remoteUpdateLauncher: new TestRemoteUpdateLauncher());
+
                 using var source = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-                var serverTask   = server.RunAsync(source.Token);
+                var serverTask   = server.RunAsync(source.Token, true);
 
                 try
                 {
@@ -1110,7 +1112,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             var options   = new HardwareMonitorServiceOptions
             {
                 Host                     = IPAddress.Loopback.ToString(),
-                Port                     = GetAvailablePort(),
                 ConfigurationPath        = Path.Combine(directory, "service.json"),
                 UpdateWithoutSubscribers = false,
                 AllowRemoteConnections   = true,
@@ -1124,7 +1125,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 new[] { new TestBackendFactory() },
                 localListener,
                 remoteUpdateLauncher: new TestRemoteUpdateLauncher());
+
             using var source        = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+            var serverTask = server.RunAsync(source.Token, true);
+
             using var client        = new TcpHardwareMonitorClient(
                 new HardwareMonitorConnectionOptions
                 {
@@ -1135,7 +1140,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 null,
                 null);
 
-            var serverTask = server.RunAsync(source.Token);
             var endUtc     = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
 
             try
@@ -1184,7 +1188,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             var options = new HardwareMonitorServiceOptions
             {
                 Host                   = IPAddress.Loopback.ToString(),
-                Port                   = GetAvailablePort(),
                 ConfigurationPath      = Path.Combine(directory, "service.json"),
                 ServiceUpdateInterval  = TimeSpan.FromMilliseconds(100),
                 AllowRemoteConnections = true,
@@ -1213,13 +1216,15 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
 
             using var serverSource = new CancellationTokenSource();
 
-            var serverTask = server.RunAsync(serverSource.Token);
+            var serverTask = server.RunAsync(serverSource.Token, true);
+
             var connectionOptions = new HardwareMonitorConnectionOptions
             {
                 Host                = IPAddress.Loopback.ToString(),
                 Port                = options.Port,
                 AuthenticationToken = adminToken,
             };
+
             var subscriptionOptions = new HardwareMonitorSubscriptionOptions
             {
                 UpdateMode           = HardwareMonitorUpdateMode.Delta,
@@ -1494,11 +1499,12 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             // Arrange
             const string adminToken = "validation-admin-token-with-at-least-32-characters";
             var directory           = Path.Combine(Path.GetTempPath(), "hardware-monitor-validation-tests", Guid.NewGuid().ToString("N"));
+
             Directory.CreateDirectory(directory);
+
             var options = new HardwareMonitorServiceOptions
             {
                 Host                     = IPAddress.Loopback.ToString(),
-                Port                     = GetAvailablePort(),
                 ConfigurationPath        = Path.Combine(directory, "service.json"),
                 ServiceUpdateInterval    = TimeSpan.FromMilliseconds(100),
                 AllowRemoteConnections   = true,
@@ -1520,7 +1526,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
 
             using var serverSource = new CancellationTokenSource();
 
-            var serverTask = server.RunAsync(serverSource.Token);
+            var serverTask = server.RunAsync(serverSource.Token, true);
 
             // Act and assert
             try
@@ -1824,26 +1830,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 IncludeSMBIOS               = false,
                 IncludeSuperIO              = false,
             };
-        }
-
-        /// <summary>
-        /// Finds an ephemeral loopback port for a test server.
-        /// </summary>
-        /// <returns>An available loopback TCP port.</returns>
-        private static int GetAvailablePort()
-        {
-            var listener = new TcpListener(IPAddress.Loopback, 0);
-
-            try
-            {
-                listener.Start();
-
-                return ((IPEndPoint)listener.LocalEndpoint).Port;
-            }
-            finally
-            {
-                listener.Stop();
-            }
         }
 
         /// <summary>

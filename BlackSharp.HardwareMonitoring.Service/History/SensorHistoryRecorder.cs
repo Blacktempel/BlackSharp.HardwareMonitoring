@@ -173,50 +173,7 @@ namespace BlackSharp.HardwareMonitoring.Service.History
         /// Queues snapshot sensor values when recording is enabled and the sampling interval has elapsed.
         /// </summary>
         /// <param name="snapshot">The current complete hardware snapshot.</param>
-        public void Record(HardwareMonitorSnapshot snapshot)
-        {
-            if (snapshot == null)
-            {
-                return;
-            }
-
-            lock (_synchronizationRoot)
-            {
-                var elapsed = _samplingClock.Elapsed;
-
-                if (!_options.Enabled || elapsed < _nextSampleElapsed)
-                {
-                    return;
-                }
-
-                _nextSampleElapsed = elapsed + (_options.FollowServiceUpdateInterval
-                    ? _serviceUpdateInterval
-                    : _options.SamplingInterval);
-            }
-
-            var timestampUtc = DateTime.UtcNow;
-            var samples      = new List<RecordedSensorSample>();
-
-            foreach (var hardware in snapshot.Hardware ?? Array.Empty<HardwareModel>())
-            {
-                AddHardware(samples, hardware, timestampUtc);
-            }
-
-            lock (_synchronizationRoot)
-            {
-                _latestMetadata = new SensorHistoryDatabaseMetadata
-                {
-                    SourceDisplayName     = Environment.MachineName,
-                    SourceOperatingSystem = OperatingSystemDescriptionProvider.GetDescription(),
-                    Snapshot              = CreateMetadataSnapshot(snapshot),
-                };
-            }
-
-            if (samples.Count != 0 && !_queue.Writer.TryWrite(samples.ToArray()))
-            {
-                LogFailure("The sensor-history write queue is full; one sampled snapshot was skipped.", null);
-            }
-        }
+        public void Record(HardwareMonitorSnapshot snapshot) => Record(snapshot, null, null);
 
         /// <summary>
         /// Reads a historical series from the active provider with the requested sample limit.
@@ -284,6 +241,62 @@ namespace BlackSharp.HardwareMonitoring.Service.History
 
             _repository?.Dispose();
             _repositoryInitialization.Dispose();
+        }
+
+        #endregion
+
+        #region Internal
+
+        /// <summary>
+        /// Applies the sampling schedule and queues eligible sensor observations.
+        /// </summary>
+        /// <param name="snapshot">The current hardware snapshot.</param>
+        /// <param name="samplingElapsed">The supplied elapsed time, or null to read the clock.</param>
+        /// <param name="observedUtc">The supplied observation time, or null to read the current UTC time.</param>
+        internal void Record(HardwareMonitorSnapshot snapshot, TimeSpan? samplingElapsed, DateTime? observedUtc)
+        {
+            if (snapshot == null)
+            {
+                return;
+            }
+
+            lock (_synchronizationRoot)
+            {
+                var elapsed = samplingElapsed ?? _samplingClock.Elapsed;
+
+                if (!_options.Enabled || elapsed < _nextSampleElapsed)
+                {
+                    return;
+                }
+
+                _nextSampleElapsed = elapsed + (_options.FollowServiceUpdateInterval
+                    ? _serviceUpdateInterval
+                    : _options.SamplingInterval);
+            }
+
+            var timestampUtc = observedUtc ?? DateTime.UtcNow;
+            var samples      = new List<RecordedSensorSample>();
+
+            // Collect samples from each hardware branch at the observation time.
+            foreach (var hardware in snapshot.Hardware ?? Array.Empty<HardwareModel>())
+            {
+                AddHardware(samples, hardware, timestampUtc);
+            }
+
+            lock (_synchronizationRoot)
+            {
+                _latestMetadata = new SensorHistoryDatabaseMetadata
+                {
+                    SourceDisplayName     = Environment.MachineName,
+                    SourceOperatingSystem = OperatingSystemDescriptionProvider.GetDescription(),
+                    Snapshot              = CreateMetadataSnapshot(snapshot),
+                };
+            }
+
+            if (samples.Count != 0 && !_queue.Writer.TryWrite(samples.ToArray()))
+            {
+                LogFailure("The sensor-history write queue is full; one sampled snapshot was skipped.", null);
+            }
         }
 
         #endregion

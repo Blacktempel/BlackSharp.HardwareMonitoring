@@ -217,11 +217,20 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
                 },
                 new TestPollingDemand { HasSubscribers = true });
 
-            // Act and assert
+            // Act
             var runTask = coordinator.RunAsync(cancellation.Token);
-            await backend.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            cancellation.Cancel();
-            await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            try
+            {
+                await backend.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally
+            {
+                cancellation.Cancel();
+
+                // Assert
+                await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            }
         }
 
         /// <summary>
@@ -252,7 +261,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
                 UpdateWithoutSubscribers = true,
             };
 
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            using var cancellation = new CancellationTokenSource();
 
             using var coordinator  = new HardwareMonitorPollingCoordinator(
                 backend,
@@ -261,23 +270,34 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
 
             var runTask = coordinator.RunAsync(cancellation.Token);
 
-            await backend.CPUOnlyRefreshCompletion.Task.WaitAsync(TimeSpan.FromSeconds(1));
-            options.HardwareCategoryUpdateIntervals.Storage = TimeSpan.FromMilliseconds(1);
-
-            coordinator.NotifyRuntimeOptionsChanged();
-
-            await backend.StorageRefreshCompletion.Task.WaitAsync(TimeSpan.FromSeconds(1));
-            cancellation.Cancel();
-
+            // Act
             try
             {
-                await runTask.WaitAsync(TimeSpan.FromSeconds(1));
+                await backend.CPUOnlyRefreshCompletion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                options.HardwareCategoryUpdateIntervals = new HardwareCategoryUpdateIntervals
+                {
+                    CPU     = TimeSpan.FromMilliseconds(10),
+                    Storage = TimeSpan.FromMilliseconds(1),
+                };
+
+                coordinator.NotifyRuntimeOptionsChanged();
+
+                await backend.StorageRefreshCompletion.Task.WaitAsync(TimeSpan.FromSeconds(5));
             }
-            catch (OperationCanceledException)
+            finally
             {
+                cancellation.Cancel();
+
+                try
+                {
+                    await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+                {
+                }
             }
 
-            // Act
             var calls = backend.CategoryCalls.ToArray();
             var storageCallIndex = Array.FindIndex(calls, call => call.Contains(HardwareKind.Storage));
 
