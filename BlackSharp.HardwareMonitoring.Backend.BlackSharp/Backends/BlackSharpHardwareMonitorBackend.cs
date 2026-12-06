@@ -32,7 +32,8 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
     public sealed class BlackSharpHardwareMonitorBackend :
         IHardwareMonitorBackend,
         IHardwareMonitorLoggingBackend,
-        IHardwareMonitorIoctlLoggingBackend
+        IHardwareMonitorIoctlLoggingBackend,
+        IHardwareMonitorLocalizedSnapshotBackend
     {
         #region Constructor
 
@@ -548,6 +549,27 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
         }
 
         /// <inheritdoc/>
+        public async Task<HardwareMonitorSnapshot> RefreshLocalizedSnapshotAsync(CancellationToken cancellationToken)
+        {
+            ThrowIfDisposed();
+
+            await _monitorSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                ThrowIfDisposed();
+
+                return _monitor == null
+                     ? _currentSnapshot
+                     : UpdateCurrentSnapshot(true, true);
+            }
+            finally
+            {
+                _monitorSemaphore.Release();
+            }
+        }
+
+        /// <inheritdoc/>
         public Task<HardwareMonitorSnapshot> RefreshHardwareAsync(
             IReadOnlyCollection<MonitorHardwareKind> hardwareKinds,
             CancellationToken cancellationToken)
@@ -722,16 +744,22 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
         }
 
         /// <summary>
-        /// Processes find fan control for the black sharp hardware monitor backend component.
+        /// Finds a fan control by its provider-supplied ID.
         /// </summary>
-        /// <param name="hardware">The hardware used by the operation.</param>
+        /// <param name="hardware">The hardware that owns the controls.</param>
         /// <param name="controlID">The control identifier.</param>
-        /// <returns>The value produced by find fan control.</returns>
+        /// <returns>The matching fan control, or <see langword="null"/> if the ID is blank or absent.</returns>
         internal static IFanControl FindFanControl(IHardware hardware, string controlID)
         {
+            if (string.IsNullOrWhiteSpace(controlID))
+            {
+                return null;
+            }
+
+            // Compare each fan control's provider ID with the requested ID.
             foreach (var control in hardware.Controls.OfType<IFanControl>())
             {
-                if (StringComparer.OrdinalIgnoreCase.Equals(BlackSharpHardwareMonitorModelMapper.GetControlID(control), controlID))
+                if (StringComparer.OrdinalIgnoreCase.Equals(control.ID, controlID))
                 {
                     return control;
                 }
@@ -741,18 +769,22 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
         }
 
         /// <summary>
-        /// Processes find hardware for the black sharp hardware monitor backend component.
+        /// Finds a hardware item by its provider-supplied ID.
         /// </summary>
-        /// <param name="hardwareItems">The hardware items used by the operation.</param>
+        /// <param name="hardwareItems">The root hardware items to search.</param>
         /// <param name="hardwareID">The hardware identifier.</param>
-        /// <returns>The value produced by find hardware.</returns>
+        /// <returns>The matching hardware item, or <see langword="null"/> if the ID is blank or absent.</returns>
         internal static IHardware FindHardware(IEnumerable<IHardware> hardwareItems, string hardwareID)
         {
-            // Hardware IDs are globally stable across the tree, but providers expose children recursively rather than in
-            // one flat lookup table.
+            if (string.IsNullOrWhiteSpace(hardwareID))
+            {
+                return null;
+            }
+
+            // Compare each hardware item's provider ID with the requested ID, then recursively search sub-hardware.
             foreach (var hardware in hardwareItems)
             {
-                if (StringComparer.OrdinalIgnoreCase.Equals(BlackSharpHardwareMonitorModelMapper.GetHardwareID(hardware), hardwareID))
+                if (StringComparer.OrdinalIgnoreCase.Equals(hardware.ID, hardwareID))
                 {
                     return hardware;
                 }
@@ -948,18 +980,19 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
         /// Publishes the latest hardware snapshot, reusing branches that were not refreshed during a partial update.
         /// </summary>
         /// <param name="forceFullMapping">Whether to map all branches regardless of their refresh revisions.</param>
+        /// <param name="preserveReadings">Whether to retain existing readings and the snapshot timestamp.</param>
         /// <returns>The current snapshot.</returns>
-        private HardwareMonitorSnapshot UpdateCurrentSnapshot(bool forceFullMapping = true)
+        private HardwareMonitorSnapshot UpdateCurrentSnapshot(bool forceFullMapping = true, bool preserveReadings = false)
         {
             var stopwatch    = Stopwatch.StartNew();
-            var timestampUtc = DateTime.UtcNow;
+            var timestampUtc = preserveReadings ? _currentSnapshot.TimestampUtc : DateTime.UtcNow;
 
             if (_monitor == null)
             {
                 _smbusInventoryMonitor = null;
                 _smbusCandidates       = Array.Empty<SMBusCandidateModel>();
             }
-            else if (!ReferenceEquals(_smbusInventoryMonitor, _monitor))
+            else if (!preserveReadings && !ReferenceEquals(_smbusInventoryMonitor, _monitor))
             {
                 try
                 {
@@ -991,12 +1024,15 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
                     _currentSnapshot.Hardware,
                     (_activeHardwareOptions ?? HardwareOptions)?.MissingSensorValueStaleThreshold
                         ?? HardwareMonitorHardwareOptions.DefaultMissingSensorValueStaleThreshold,
-                    forceFullMapping);
+                    forceFullMapping,
+                    preserveReadings);
 
             _currentSnapshot = new HardwareMonitorSnapshot
             {
                 SnapshotRevision                 = ++_snapshotRevision,
-                SensorUpdateDurationMilliseconds = _timingDiagnostics.LastMonitorRefreshDurationMilliseconds,
+                SensorUpdateDurationMilliseconds = preserveReadings
+                    ? _currentSnapshot.SensorUpdateDurationMilliseconds
+                    : _timingDiagnostics.LastMonitorRefreshDurationMilliseconds,
                 Hardware                         = hardware,
                 SMBusCandidates                  = _smbusCandidates,
                 ProviderDiagnostics              = CreateProviderDiagnostics(),

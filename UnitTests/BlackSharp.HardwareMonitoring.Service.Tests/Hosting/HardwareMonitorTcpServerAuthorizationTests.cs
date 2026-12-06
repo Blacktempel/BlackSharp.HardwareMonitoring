@@ -695,6 +695,38 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
         }
 
         /// <summary>
+        /// Verifies that a host settings notification refreshes an inherited service language.
+        /// </summary>
+        /// <param name="language">The existing service language preference.</param>
+        /// <param name="expectedRefreshes">The expected number of requests to refresh the language.</param>
+        [TestMethod]
+        [DataRow("", 1)]
+        [DataRow("en-US", 0)]
+        public void RefreshInheritedLanguageKeepsExplicitServiceLanguage(string language, int expectedRefreshes)
+        {
+            // Arrange
+            var options = new HardwareMonitorServiceOptions
+            {
+                HardwareOptions = CreateEmptyHardwareOptions(),
+                Language        = language,
+            };
+
+            var policy = new TestLanguagePolicy();
+
+            using var localListener = new TestLocalListener();
+            using var server = new HardwareMonitorTcpServer(
+                options, [new TestBackendFactory()], localListener, policy, null, new TestRemoteUpdateLauncher());
+
+            // Act
+            server.RefreshInheritedLanguage();
+
+            // Assert
+            Assert.AreEqual(expectedRefreshes, policy.ApplyCount);
+            Assert.AreEqual(0, policy.SaveCount);
+            Assert.AreEqual(language, options.Language);
+        }
+
+        /// <summary>
         /// Verifies when a priority update changes the service startup registration.
         /// </summary>
         /// <param name="initiallyEnabled">The current state of the autostart option.</param>

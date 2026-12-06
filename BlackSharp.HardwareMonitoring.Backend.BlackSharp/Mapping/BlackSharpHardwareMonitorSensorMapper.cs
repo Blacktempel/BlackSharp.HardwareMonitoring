@@ -22,12 +22,22 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
         /// <param name="timestampUtc">The timestamp utc used by the operation.</param>
         /// <param name="previous">The previous used by the operation.</param>
         /// <param name="missingValueStaleThreshold">The configured missing-value stale threshold.</param>
+        /// <param name="preserveReading">Whether to retain the previous reading and its lifecycle state.</param>
         /// <returns>The value produced by map sensor.</returns>
-        internal static SensorModel MapSensor(ISensor sensor, DateTime timestampUtc, SensorModel previous, int missingValueStaleThreshold)
+        /// <exception cref="InvalidOperationException">The sensor has no ID.</exception>
+        internal static SensorModel MapSensor(
+            ISensor sensor, DateTime timestampUtc, SensorModel previous, int missingValueStaleThreshold, bool preserveReading = false)
         {
-            var sensorID   = BlackSharpHardwareMonitorModelMapper.GetSensorID(sensor);
-            previous       = previous?.SensorID == sensorID ? previous : null;
-            var name       = sensor.Name ?? string.Empty;
+            var sensorID = BlackSharpHardwareMonitorModelMapper.RequireProviderID(sensor.ID, sensor);
+            previous     = previous?.SensorID == sensorID ? previous : null;
+            var name     = sensor.Name ?? string.Empty;
+            var unit     = sensor.Unit ?? string.Empty;
+
+            if (preserveReading && previous != null)
+            {
+                return RefreshLocalizedMetadata(previous, name, unit);
+            }
+
             var sensorKind = MapSensorKind(sensor.SensorType);
             var value      = SensorValue.IsValid(sensor.Value) ? sensor.Value : null;
             var state      = sensor as ISensorLifecycleState;
@@ -48,8 +58,6 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
 
             var isStale                = state?.IsStale
                 ?? (lastValidValue.HasValue && staleAfterMissingValues > 0 && missingValueStreak >= staleAfterMissingValues);
-
-            var unit                   = sensor.Unit ?? string.Empty;
 
             if (previous                         != null
              && previous.SensorID                == sensorID
@@ -87,12 +95,14 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
         /// <param name="timestampUtc">The timestamp utc used by the operation.</param>
         /// <param name="previous">The previous used by the operation.</param>
         /// <param name="missingValueStaleThreshold">The configured missing-value stale threshold.</param>
+        /// <param name="preserveReadings">Whether to retain existing readings and their lifecycle states.</param>
         /// <returns>The map sensor collection entries.</returns>
         internal static IReadOnlyList<SensorModel> MapSensorCollection(
             IReadOnlyList<ISensor> sensors,
             DateTime timestampUtc,
             IReadOnlyList<SensorModel> previous,
-            int missingValueStaleThreshold)
+            int missingValueStaleThreshold,
+            bool preserveReadings = false)
         {
             sensors  ??= Array.Empty<ISensor>();
             previous ??= Array.Empty<SensorModel>();
@@ -108,11 +118,13 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
             // Map every non-null sensor into its serializable value and metadata representation.
             for (int index = 0; index < sensors.Count; ++index)
             {
+                var sensor = sensors[index];
+
                 var previousItem = index < previous.Count
                     ? previous[index]
                     : null;
 
-                var sensorID = BlackSharpHardwareMonitorModelMapper.GetSensorID(sensors[index]);
+                var sensorID = BlackSharpHardwareMonitorModelMapper.RequireProviderID(sensor.ID, sensor);
 
                 if (previousItem?.SensorID != sensorID)
                 {
@@ -120,6 +132,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
                     {
                         previousByID = new Dictionary<string, SensorModel>(StringComparer.Ordinal);
 
+                        // Index the first previous reading for each sensor ID.
                         foreach (var previousSensor in previous)
                         {
                             if (previousSensor?.SensorID != null && !previousByID.ContainsKey(previousSensor.SensorID))
@@ -132,7 +145,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
                     previousByID.TryGetValue(sensorID, out previousItem);
                 }
 
-                var mapped = MapSensor(sensors[index], timestampUtc, previousItem, missingValueStaleThreshold);
+                var mapped = MapSensor(sensor, timestampUtc, previousItem, missingValueStaleThreshold, preserveReadings);
 
                 if (result != null)
                 {
@@ -182,6 +195,39 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
                 HardwareSensorType.Voltage     => MonitorSensorKind.Voltage,
                 HardwareSensorType.Other       => MonitorSensorKind.Other,
                 _                              => MonitorSensorKind.Unknown,
+            };
+        }
+
+        #endregion
+
+        #region Private
+
+        /// <summary>
+        /// Updates a reading's localized name and unit.
+        /// </summary>
+        /// <param name="sensor">The existing reading.</param>
+        /// <param name="name">The sensor's current display name.</param>
+        /// <param name="unit">The sensor's current unit.</param>
+        /// <returns>The reading with its current localized metadata.</returns>
+        private static SensorModel RefreshLocalizedMetadata(SensorModel sensor, string name, string unit)
+        {
+            if (sensor.Name == name && sensor.Unit == unit)
+            {
+                return sensor;
+            }
+
+            return new SensorModel
+            {
+                SensorID                = sensor.SensorID,
+                Name                    = name,
+                SensorKind              = sensor.SensorKind,
+                Value                   = sensor.Value,
+                IsStale                 = sensor.IsStale,
+                LastValidValue          = sensor.LastValidValue,
+                StaleAfterMissingValues = sensor.StaleAfterMissingValues,
+                MissingValueStreak      = sensor.MissingValueStreak,
+                Unit                    = unit,
+                TimestampUtc            = sensor.TimestampUtc,
             };
         }
 

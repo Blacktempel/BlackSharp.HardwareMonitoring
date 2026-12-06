@@ -1,9 +1,10 @@
 ﻿// SPDX-License-Identifier: MPL-2.0
 
-using BlackSharp.Hardware.Abstractions;
 using BlackSharp.Hardware.Abstractions.Interfaces;
+using BlackSharp.Hardware.Localization;
 using BlackSharp.Hardware.Models;
 using BlackSharp.HardwareMonitoring.Contracts.Telemetry;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using HardwareInformationKind = BlackSharp.Hardware.Abstractions.Enums.HardwareInformationKind;
 using HardwareType = BlackSharp.Hardware.Abstractions.Enums.HardwareType;
@@ -29,77 +30,6 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
         #region Internal
 
         /// <summary>
-        /// Creates fallback control ID.
-        /// </summary>
-        /// <param name="control">The control used by the operation.</param>
-        /// <returns>A new fallback control ID instance.</returns>
-        internal static string CreateFallbackControlID(IControl control)
-        {
-            if (control is IFanControl fanControl)
-            {
-                return HardwareIDUtilities.CombineSegments(control.ControlType.ToString(), control.Name, fanControl.SensorID);
-            }
-
-            return HardwareIDUtilities.CombineSegments(control.ControlType.ToString(), control.Name);
-        }
-
-        /// <summary>
-        /// Creates fallback hardware ID.
-        /// </summary>
-        /// <param name="hardware">The hardware used by the operation.</param>
-        /// <returns>A new fallback hardware ID instance.</returns>
-        internal static string CreateFallbackHardwareID(IHardware hardware)
-        {
-            return HardwareIDUtilities.CombineSegments(hardware.HardwareType.ToString(), hardware.Name);
-        }
-
-        /// <summary>
-        /// Creates fallback sensor ID.
-        /// </summary>
-        /// <param name="sensor">The sensor used by the operation.</param>
-        /// <returns>A new fallback sensor ID instance.</returns>
-        internal static string CreateFallbackSensorID(ISensor sensor)
-        {
-            return HardwareIDUtilities.CombineSegments(sensor.SensorType.ToString(), sensor.Name);
-        }
-
-        /// <summary>
-        /// Retrieves control ID.
-        /// </summary>
-        /// <param name="control">The control used by the operation.</param>
-        /// <returns>The requested control ID.</returns>
-        internal static string GetControlID(IControl control)
-        {
-            return string.IsNullOrWhiteSpace(control.ID)
-                 ? CreateFallbackControlID(control)
-                 : control.ID;
-        }
-
-        /// <summary>
-        /// Retrieves hardware ID.
-        /// </summary>
-        /// <param name="hardware">The hardware used by the operation.</param>
-        /// <returns>The requested hardware ID.</returns>
-        internal static string GetHardwareID(IHardware hardware)
-        {
-            return string.IsNullOrWhiteSpace(hardware.ID)
-                 ? CreateFallbackHardwareID(hardware)
-                 : hardware.ID;
-        }
-
-        /// <summary>
-        /// Retrieves sensor ID.
-        /// </summary>
-        /// <param name="sensor">The sensor used by the operation.</param>
-        /// <returns>The requested sensor ID.</returns>
-        internal static string GetSensorID(ISensor sensor)
-        {
-            return string.IsNullOrWhiteSpace(sensor.ID)
-                 ? CreateFallbackSensorID(sensor)
-                 : sensor.ID;
-        }
-
-        /// <summary>
         /// Maps a live hardware branch to its transport model.
         /// </summary>
         /// <param name="hardware">The live hardware object.</param>
@@ -107,11 +37,14 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
         /// <param name="previous">The previous model, or <see langword="null"/> if none exists.</param>
         /// <param name="missingValueStaleThreshold">The configured missing-value stale threshold.</param>
         /// <returns>The mapped hardware branch.</returns>
+        /// <exception cref="InvalidOperationException">The hardware, one of its sensors or controls has no ID.</exception>
         internal HardwareModel MapHardware(IHardware hardware, DateTime timestampUtc, HardwareModel previous, int missingValueStaleThreshold)
         {
             var metadata = _hardwareMetadataCache.GetValue(hardware, static item => new CachedHardwareMetadata(item));
 
-            return MapHardware(hardware, metadata, timestampUtc, previous, missingValueStaleThreshold);
+            metadata.RefreshLocalizedMetadata(hardware);
+
+            return MapHardware(hardware, metadata, timestampUtc, previous, missingValueStaleThreshold, false);
         }
 
         /// <summary>
@@ -128,7 +61,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
             IReadOnlyList<HardwareModel> previous,
             int missingValueStaleThreshold)
         {
-            return MapHardwareCollection(hardware, null, timestampUtc, previous, missingValueStaleThreshold, true);
+            return MapHardwareCollection(hardware, null, timestampUtc, previous, missingValueStaleThreshold, true, false);
         }
 
         /// <summary>
@@ -139,15 +72,34 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
         /// <param name="previous">The corresponding collection from the previous snapshot.</param>
         /// <param name="missingValueStaleThreshold">The configured missing-value stale threshold.</param>
         /// <param name="forceFullMapping">Whether to read every branch regardless of revision.</param>
+        /// <param name="preserveReadings">Whether to retain existing readings and their timestamps.</param>
         /// <returns>The current top-level hardware models.</returns>
         internal IReadOnlyList<HardwareModel> MapVersionedHardwareCollection(
             IReadOnlyList<HardwareRefreshEntry> hardware,
             DateTime timestampUtc,
             IReadOnlyList<HardwareModel> previous,
             int missingValueStaleThreshold,
-            bool forceFullMapping = false)
+            bool forceFullMapping = false,
+            bool preserveReadings = false)
         {
-            return MapHardwareCollection(null, hardware, timestampUtc, previous, missingValueStaleThreshold, forceFullMapping);
+            return MapHardwareCollection(null, hardware, timestampUtc, previous, missingValueStaleThreshold, forceFullMapping, preserveReadings);
+        }
+
+        /// <summary>
+        /// Validates the ID supplied by a hardware provider.
+        /// </summary>
+        /// <param name="id">The provider-supplied ID.</param>
+        /// <param name="item">The item that supplied the ID.</param>
+        /// <returns>The original ID.</returns>
+        /// <exception cref="InvalidOperationException"><paramref name="id"/> is null, empty, or whitespace.</exception>
+        internal static string RequireProviderID(string id, object item)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                throw new InvalidOperationException($"The hardware provider supplied an item of type '{item.GetType().FullName}' with no ID.");
+            }
+
+            return id;
         }
 
         /// <summary>
@@ -320,25 +272,28 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
         /// <param name="timestampUtc">The timestamp used for updated sensor values.</param>
         /// <param name="previous">The corresponding model from the previous snapshot.</param>
         /// <param name="missingValueStaleThreshold">The configured missing-value stale threshold.</param>
+        /// <param name="preserveReadings">Whether to retain existing readings and their timestamps.</param>
         /// <returns>The mapped hardware branch.</returns>
         private HardwareModel MapHardware(
             IHardware hardware,
             CachedHardwareMetadata metadata,
             DateTime timestampUtc,
             HardwareModel previous,
-            int missingValueStaleThreshold)
+            int missingValueStaleThreshold,
+            bool preserveReadings)
         {
             var state = hardware is IHardwareStateProvider stateProvider
                 ? BlackSharpHardwareMonitorStateMapper.MapStateCollection(stateProvider.State, previous?.State)
                 : Array.Empty<HardwareStateModel>();
 
             var sensors = BlackSharpHardwareMonitorSensorMapper.MapSensorCollection(
-                hardware.Sensors, timestampUtc, previous?.Sensors, missingValueStaleThreshold);
+                hardware.Sensors, timestampUtc, previous?.Sensors, missingValueStaleThreshold, preserveReadings);
 
             var controls = BlackSharpHardwareMonitorControlMapper.MapControlCollection(
                 hardware.Controls, previous?.Controls);
 
-            var subHardware = MapHardwareCollection(hardware.SubHardware, timestampUtc, previous?.SubHardware, missingValueStaleThreshold);
+            var subHardware = MapHardwareCollection(
+                hardware.SubHardware, null, timestampUtc, previous?.SubHardware, missingValueStaleThreshold, true, preserveReadings);
 
             if (previous != null
              && previous.HardwareID   == metadata.HardwareID
@@ -381,6 +336,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
         /// <param name="previous">The corresponding collection from the previous snapshot.</param>
         /// <param name="missingValueStaleThreshold">The configured missing-value stale threshold.</param>
         /// <param name="forceFullMapping">Whether to bypass revision-based reuse.</param>
+        /// <param name="preserveReadings">Whether to retain existing readings and their timestamps.</param>
         /// <returns>The current hardware models.</returns>
         private IReadOnlyList<HardwareModel> MapHardwareCollection(
             IReadOnlyList<IHardware> hardware,
@@ -388,7 +344,8 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
             DateTime timestampUtc,
             IReadOnlyList<HardwareModel> previous,
             int missingValueStaleThreshold,
-            bool forceFullMapping)
+            bool forceFullMapping,
+            bool preserveReadings)
         {
             previous ??= Array.Empty<HardwareModel>();
 
@@ -411,21 +368,24 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
                 {
                     var metadata     = _hardwareMetadataCache.GetValue(item, static key => new CachedHardwareMetadata(key));
                     var previousItem = FindPreviousHardware(previous, metadata.HardwareID, index);
+                    var relocalized  = metadata.RefreshLocalizedMetadata(item);
 
                     HardwareModel mapped;
 
-                    // A matching ID alone is not enough: rediscovery can replace the underlying instance.
-                    if (!forceFullMapping
-                     && metadata.MappedModel != null
+                    // Reuse a cached branch when both its refresh revision and culture still match.
+                    var canReuse = metadata.MappedModel != null
                      && ReferenceEquals(previousItem, metadata.MappedModel)
                      && metadata.MappedRevision == entry.Revision
-                     && metadata.MappedMissingValueStaleThreshold == missingValueStaleThreshold)
+                     && metadata.MappedMissingValueStaleThreshold == missingValueStaleThreshold;
+
+                    if (!forceFullMapping && canReuse && !relocalized)
                     {
                         mapped = previousItem;
                     }
                     else
                     {
-                        mapped = MapHardware(item, metadata, timestampUtc, previousItem, missingValueStaleThreshold);
+                        mapped = MapHardware(item, metadata, timestampUtc, previousItem, missingValueStaleThreshold,
+                            preserveReadings || (!forceFullMapping && canReuse));
 
                         if (entries != null)
                         {
@@ -483,18 +443,20 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
             /// <param name="hardware">The hardware used by the operation.</param>
             public CachedHardwareMetadata(IHardware hardware)
             {
-                HardwareID   = GetHardwareID(hardware);
-                Name         = hardware.Name ?? string.Empty;
+                HardwareID   = RequireProviderID(hardware.ID, hardware);
                 HardwareKind = MapHardwareKind(hardware.HardwareType);
-                Manufacturer = hardware.Manufacturer ?? string.Empty;
-                Model        = hardware.Model ?? string.Empty;
-                SerialNumber = hardware.SerialNumber ?? string.Empty;
 
-                Information  = (hardware.Information ?? Array.Empty<IHardwareInformation>())
-                    .Where(item => item != null)
-                    .Select(MapInformation)
-                    .ToArray();
+                RefreshLocalizedMetadata(hardware);
             }
+
+            #endregion
+
+            #region Fields
+
+            /// <summary>
+            /// Stores the culture used for the cached display metadata.
+            /// </summary>
+            private CultureInfo _metadataCulture;
 
             #endregion
 
@@ -508,7 +470,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
             /// <summary>
             /// Gets the name.
             /// </summary>
-            public string Name { get; }
+            public string Name { get; private set; }
 
             /// <summary>
             /// Gets the hardware kind.
@@ -518,22 +480,22 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
             /// <summary>
             /// Gets the manufacturer.
             /// </summary>
-            public string Manufacturer { get; }
+            public string Manufacturer { get; private set; }
 
             /// <summary>
             /// Gets the model.
             /// </summary>
-            public string Model { get; }
+            public string Model { get; private set; }
 
             /// <summary>
             /// Gets the serial number.
             /// </summary>
-            public string SerialNumber { get; }
+            public string SerialNumber { get; private set; }
 
             /// <summary>
             /// Gets the information associated with this instance.
             /// </summary>
-            public IReadOnlyList<InformationModel> Information { get; }
+            public IReadOnlyList<InformationModel> Information { get; private set; }
 
             /// <summary>
             /// Gets or sets the model produced by the last versioned mapping of this root.
@@ -549,6 +511,39 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
             /// Gets or sets the missing-value threshold used for the cached model.
             /// </summary>
             public int MappedMissingValueStaleThreshold { get; set; }
+
+            #endregion
+
+            #region Public
+
+            /// <summary>
+            /// Rebuilds the cached display metadata for the active culture.
+            /// </summary>
+            /// <param name="hardware">The live hardware object supplying the metadata.</param>
+            /// <returns>Whether the metadata was rebuilt.</returns>
+            public bool RefreshLocalizedMetadata(IHardware hardware)
+            {
+                var culture = HardwareLocalization.CurrentCulture;
+
+                if (Equals(_metadataCulture, culture))
+                {
+                    return false;
+                }
+
+                Name         = hardware.Name ?? string.Empty;
+                Manufacturer = hardware.Manufacturer ?? string.Empty;
+                Model        = hardware.Model ?? string.Empty;
+                SerialNumber = hardware.SerialNumber ?? string.Empty;
+
+                Information = (hardware.Information ?? Array.Empty<IHardwareInformation>())
+                    .Where(item => item != null)
+                    .Select(MapInformation)
+                    .ToArray();
+
+                _metadataCulture = culture;
+
+                return true;
+            }
 
             #endregion
         }

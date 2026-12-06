@@ -112,6 +112,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Runtime
         /// </summary>
         private int                                         _rediscoveryRequested = 1;
 
+        /// <summary>
+        /// Signals that the existing hardware snapshot needs localized metadata.
+        /// </summary>
+        private int                                         _localizationRefreshRequested;
+
         #endregion
 
         #region Public
@@ -146,6 +151,18 @@ namespace BlackSharp.HardwareMonitoring.Service.Runtime
         }
 
         /// <summary>
+        /// Schedules a refresh of the current snapshot's localized metadata.
+        /// </summary>
+        public void RequestLocalizationRefresh()
+        {
+            if (_backend is IHardwareMonitorLocalizedSnapshotBackend)
+            {
+                Interlocked.Exchange(ref _localizationRefreshRequested, 1);
+                Signal();
+            }
+        }
+
+        /// <summary>
         /// Schedules hardware rediscovery on the next polling cycle.
         /// </summary>
         public void RequestRediscovery()
@@ -166,6 +183,16 @@ namespace BlackSharp.HardwareMonitoring.Service.Runtime
             while (!cancellationToken.IsCancellationRequested)
             {
                 await WaitUntilPollingRequiredAsync(cancellationToken).ConfigureAwait(false);
+
+                if (Interlocked.Exchange(ref _localizationRefreshRequested, 0) != 0)
+                {
+                    await RefreshLocalizedSnapshotAsync(cancellationToken).ConfigureAwait(false);
+
+                    if (!_options.UpdateWithoutSubscribers && !_demand.HasSubscribers)
+                    {
+                        continue;
+                    }
+                }
 
                 var startedElapsed = _pollingClock.Elapsed;
                 var startedUtc     = DateTime.UtcNow;
@@ -263,6 +290,37 @@ namespace BlackSharp.HardwareMonitoring.Service.Runtime
         #endregion
 
         #region Private
+
+        /// <summary>
+        /// Refreshes localized metadata through the backend. Raises the event for a new snapshot.
+        /// </summary>
+        /// <param name="cancellationToken">Cancels the snapshot refresh.</param>
+        private async Task RefreshLocalizedSnapshotAsync(CancellationToken cancellationToken)
+        {
+            if (_backend is not IHardwareMonitorLocalizedSnapshotBackend localizedBackend)
+            {
+                return;
+            }
+
+            try
+            {
+                var previous = _backend.CurrentSnapshot;
+                var snapshot = await localizedBackend.RefreshLocalizedSnapshotAsync(cancellationToken).ConfigureAwait(false);
+
+                if (snapshot != null && !ReferenceEquals(snapshot, previous))
+                {
+                    SnapshotRelocalized?.Invoke(this, snapshot);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                _logger?.Log(
+                    LogLevel.Error,
+                    nameof(HardwareMonitorPollingCoordinator),
+                    "The snapshot localization could not be refreshed.",
+                    ex);
+            }
+        }
 
         /// <summary>
         /// Releases the polling signal when it is not already set.
@@ -392,15 +450,16 @@ namespace BlackSharp.HardwareMonitoring.Service.Runtime
         }
 
         /// <summary>
-        /// Waits for a subscriber when polling without subscribers is disabled.
+        /// Waits for polling demand or a metadata refresh request.
         /// </summary>
         /// <param name="cancellationToken">A token that signals when the operation should be canceled.</param>
-        /// <returns>A task that completes when polling is permitted.</returns>
+        /// <returns>A task that completes when the loop has work to process.</returns>
         private async Task WaitUntilPollingRequiredAsync(CancellationToken cancellationToken)
         {
-            // Wait for a demand or option change whenever neither permits hardware polling.
+            // Recheck polling demand and the metadata refresh flag after every signal.
             while (!_options.UpdateWithoutSubscribers
-                && !_demand.HasSubscribers)
+                && !_demand.HasSubscribers
+                && Volatile.Read(ref _localizationRefreshRequested) == 0)
             {
                 await _signal.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -448,6 +507,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Runtime
         /// Occurs when snapshot updated.
         /// </summary>
         public event EventHandler<HardwareMonitorSnapshot> SnapshotUpdated;
+
+        /// <summary>
+        /// Occurs when the backend produces a snapshot with refreshed localized metadata.
+        /// </summary>
+        public event EventHandler<HardwareMonitorSnapshot> SnapshotRelocalized;
 
         #endregion
     }

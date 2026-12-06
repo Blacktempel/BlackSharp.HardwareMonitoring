@@ -6,6 +6,7 @@ using BlackSharp.Driver.Services.Linux;
 using BlackSharp.Hardware.Abstractions.Interfaces;
 using BlackSharp.Hardware.Abstractions.Logging;
 using BlackSharp.Hardware.Abstractions.Models;
+using BlackSharp.Hardware.Localization;
 using BlackSharp.Hardware.Models;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Factories;
@@ -13,6 +14,7 @@ using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping;
 using BlackSharp.HardwareMonitoring.Contracts.Configuration;
 using BlackSharp.HardwareMonitoring.Contracts.Protocol;
 using BlackSharp.HardwareMonitoring.Contracts.Telemetry;
+using System.Globalization;
 using HardwareControlType = BlackSharp.Hardware.Abstractions.Enums.ControlType;
 using HardwareFanControlMode = BlackSharp.Hardware.Abstractions.Enums.FanControlMode;
 using HardwareInformationKind = BlackSharp.Hardware.Abstractions.Enums.HardwareInformationKind;
@@ -569,15 +571,54 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
             Assert.AreEqual(reordered.Length                   , reorderedModels.Count        );
             Assert.AreEqual("hardware-" + (hardware.Length - 1), reorderedModels[0].HardwareID);
 
-            var fallback = new TestHardware(string.Empty, HardwareType.CPU);
-            var child    = new TestHardware("child", HardwareType.Other);
-            fallback.SubHardwareItems = new IHardware[] { child };
+            var parent = new TestHardware("parent", HardwareType.CPU);
+            var child  = new TestHardware("child" , HardwareType.Other);
+            parent.SubHardwareItems = new IHardware[] { child };
 
-            Assert.AreSame(child, BlackSharpHardwareMonitorBackend.FindHardware(new[] { fallback }, "CHILD"));
+            Assert.AreSame(child, BlackSharpHardwareMonitorBackend.FindHardware(new[] { parent }, "CHILD"));
+        }
 
-            Assert.IsFalse(string.IsNullOrWhiteSpace(BlackSharpHardwareMonitorModelMapper.GetHardwareID(fallback)));
-            Assert.IsFalse(string.IsNullOrWhiteSpace(BlackSharpHardwareMonitorModelMapper.GetSensorID(new TestSensor(HardwareSensorType.Other, string.Empty))));
-            Assert.IsFalse(string.IsNullOrWhiteSpace(BlackSharpHardwareMonitorModelMapper.GetControlID(new TestControl(HardwareControlType.Other, string.Empty))));
+        /// <summary>
+        /// Verifies that mapping rejects missing hardware, sensor or control IDs.
+        /// Healthy hardware remains present in the mapped collection.
+        /// </summary>
+        /// <param name="id">The missing identifier supplied by each test object.</param>
+        [TestMethod]
+        [DataRow(null)]
+        [DataRow("")]
+        [DataRow(" \t")]
+        public void MappingRejectsMissingIDsAndRetainsHealthyHardware(string id)
+        {
+            // Arrange
+            const int StaleThreshold = 2;
+
+            var mapper    = new BlackSharpHardwareMonitorModelMapper();
+            var timestamp = DateTime.UtcNow;
+
+            var sensor    = new TestSensor(HardwareSensorType.Temperature, id);
+            var control   = new TestFanControl(HardwareFanControlMode.Automatic) { ID = id };
+            var missing   = new TestHardware(id, HardwareType.Other);
+
+            var unhealthySensor  = new TestHardware("missing-sensor-id" , HardwareType.Other, sensors: new[] { sensor });
+            var unhealthyControl = new TestHardware("missing-control-id", HardwareType.Other, controls: new[] { control });
+            var healthy          = new TestHardware("healthy"           , HardwareType.Other);
+
+            // Act
+            var mapped = mapper.MapHardwareCollection(
+                new[] { missing, unhealthySensor, unhealthyControl, healthy }, timestamp, null, StaleThreshold);
+
+            var foundHardware = BlackSharpHardwareMonitorBackend.FindHardware(new[] { missing }, id);
+            var foundControl  = BlackSharpHardwareMonitorBackend.FindFanControl(unhealthyControl, id);
+
+            // Assert
+            Assert.Throws<InvalidOperationException>(() => mapper.MapHardware(missing, timestamp, null, StaleThreshold));
+            Assert.Throws<InvalidOperationException>(() => BlackSharpHardwareMonitorSensorMapper.MapSensor(sensor, timestamp, null, StaleThreshold));
+            Assert.Throws<InvalidOperationException>(() => BlackSharpHardwareMonitorControlMapper.MapControl(control, null));
+
+            Assert.AreEqual(healthy.ID, mapped.Single().HardwareID);
+
+            Assert.IsNull(foundHardware);
+            Assert.IsNull(foundControl);
         }
 
         /// <summary>
@@ -752,6 +793,65 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
         }
 
         /// <summary>
+        /// Verifies that a new culture updates names on an unchanged revision.
+        /// The mapped identities and readings remain intact.
+        /// </summary>
+        [TestMethod]
+        public void MapVersionedHardwareCollection_CultureChangePreservesIdentityAndReadings()
+        {
+            // Arrange
+            const int StaleThreshold = 2;
+
+            var originalCulture = HardwareLocalization.Culture;
+            var mapper          = new BlackSharpHardwareMonitorModelMapper();
+            var timestamp       = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            var sensor          = new DirectTestSensor { ID = "temperature", Value = 41D };
+            var information     = new TestInformation(HardwareInformationKind.Version);
+            var device          = new TestHardware("storage", HardwareType.Storage, new[] { information }, new[] { sensor });
+
+            var entries         = new[] { new HardwareRefreshEntry(device, 1) };
+
+            try
+            {
+                HardwareLocalization.Culture = CultureInfo.GetCultureInfo("en-US");
+
+                var previous = mapper.MapVersionedHardwareCollection(entries, timestamp, null, StaleThreshold);
+                var original = previous.Single();
+                var reading  = original.Sensors.Single();
+                var reads    = sensor.ValueReadCount;
+
+                // Act
+                HardwareLocalization.Culture = CultureInfo.GetCultureInfo("de-DE");
+                device.Name                  = "Gerät";
+                device.Model                 = "Gerätemodell";
+                sensor.Name                  = "Temperatur";
+                sensor.Value                 = null;
+                information.Name             = "Firmware-Version";
+
+                var current = mapper.MapVersionedHardwareCollection(entries, timestamp.AddSeconds(5), previous, StaleThreshold).Single();
+
+                // Assert
+                Assert.AreEqual("Gerät", current.Name);
+                Assert.AreEqual("Gerätemodell", current.Model);
+                Assert.AreEqual("Firmware-Version", current.Information.Single().Name);
+                Assert.AreEqual(original.HardwareID, current.HardwareID);
+
+                var localizedReading = current.Sensors.Single();
+                Assert.AreEqual("Temperatur", localizedReading.Name);
+                Assert.AreEqual(reading.SensorID, localizedReading.SensorID);
+                Assert.AreEqual(reading.Value, localizedReading.Value);
+                Assert.AreEqual(reading.TimestampUtc, localizedReading.TimestampUtc);
+                Assert.AreEqual(reading.MissingValueStreak, localizedReading.MissingValueStreak);
+                Assert.AreEqual(reads, sensor.ValueReadCount);
+            }
+            finally
+            {
+                HardwareLocalization.Culture = originalCulture;
+            }
+        }
+
+        /// <summary>
         /// Verifies that changed topology maps new roots even when their revisions match the previous roots.
         /// </summary>
         [TestMethod]
@@ -789,7 +889,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
         }
 
         /// <summary>
-        /// Verifies fan projection and lookup using stable or fallback identifiers.
+        /// Verifies fan projection and lookup using the control ID.
         /// </summary>
         [TestMethod]
         public void FanControlMappingTracksCapabilitiesAndChanges()
@@ -797,7 +897,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
             // Arrange
             var fan = new TestFanControl(HardwareFanControlMode.Automatic)
             {
-                ID                  = string.Empty,
+                ID                  = "fan-1",
                 SupportedModes      = GetEnumValues<HardwareFanControlMode>(),
                 CurrentDutyPercent  = 42,
                 CanSetManualDuty    = true,
@@ -808,6 +908,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
                 IsWriteRestricted   = true,
                 WriteSafetyNote     = "experimental",
             };
+
             var hardware = new TestHardware("hardware", HardwareType.Cooling)
             {
                 ControlItems = new IControl[] { new TestControl(HardwareControlType.Other), fan },
@@ -1058,7 +1159,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
             public string ID { get; set; } = "direct-sensor";
 
             /// <inheritdoc/>
-            public string Name { get; } = "Direct sensor";
+            public string Name { get; set; } = "Direct sensor";
 
             /// <inheritdoc/>
             public HardwareSensorType SensorType { get; } = HardwareSensorType.Temperature;
@@ -1200,7 +1301,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
 
             public string ID => "information" + (int)InformationKind;
 
-            public string Name => "Information";
+            public string Name { get; set; } = "Information";
 
             public string Category => "Category";
 

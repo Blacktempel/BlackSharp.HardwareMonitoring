@@ -16,6 +16,58 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Tests.Protocol
         #region Public
 
         /// <summary>
+        /// Verifies that a sensor rename is sent.
+        /// </summary>
+        [TestMethod]
+        public void DeltaPropagatesSensorNameWithoutChangingTheReading()
+        {
+            // Arrange
+            var timestamp = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            var previous  = CreateSnapshot(1, new HardwareModel
+            {
+                HardwareID = "device",
+                Sensors    = new[]
+                {
+                    new SensorModel
+                    {
+                        SensorID     = "sensor",
+                        Name         = "Temperature",
+                        Value        = 41D,
+                        TimestampUtc = timestamp
+                    },
+                },
+            });
+
+            var current = CreateSnapshot(2, new HardwareModel
+            {
+                HardwareID = "device",
+                Sensors    = new[]
+                {
+                    new SensorModel
+                    {
+                        SensorID     = "sensor",
+                        Name         = "Temperatur",
+                        Value        = 41D,
+                        TimestampUtc = timestamp
+                    },
+                },
+            });
+
+            // Act
+            var succeeded = HardwareMonitorDeltaBuilder.TryBuildDelta(previous, current, out var delta);
+            var updated   = HardwareMonitorDeltaApplier.ApplyDelta(previous, delta).Hardware[0].Sensors[0];
+
+            // Assert
+            Assert.IsTrue(succeeded);
+
+            Assert.AreEqual("sensor", updated.SensorID);
+            Assert.AreEqual("Temperatur", updated.Name);
+            Assert.AreEqual(41D, updated.Value);
+            Assert.AreEqual(timestamp, updated.TimestampUtc);
+        }
+
+        /// <summary>
         /// Verifies delta propagation and JSON serialization of a changed manual target with unknown measured duty.
         /// </summary>
         /// <param name="targetPercent">The replacement manual target, or null when no target is available.</param>

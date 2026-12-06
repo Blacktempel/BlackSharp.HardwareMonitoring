@@ -15,6 +15,7 @@ using BlackSharp.HardwareMonitoring.Service.Runtime;
 using BlackSharp.HardwareMonitoring.Service.Updates;
 using BlackSharp.Platform.Startup.Security;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -123,7 +124,8 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
             _warningEvaluator.SetRules(_options.SensorWarningRules);
 
             _pollingCoordinator = new HardwareMonitorPollingCoordinator(_service, _options, this, _logger);
-            _pollingCoordinator.SnapshotUpdated += OnSnapshotUpdated;
+            _pollingCoordinator.SnapshotUpdated     += OnSnapshotUpdated;
+            _pollingCoordinator.SnapshotRelocalized += OnSnapshotRelocalized;
 
             var remoteUpdateStatusPath = HardwareMonitorConfigurationPaths.GetRemoteUpdateStatusPath(configurationDirectory);
 
@@ -385,12 +387,15 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
         /// <inheritdoc/>
         public void Dispose()
         {
-            if (_disposed)
+            lock (_configurationLock)
             {
-                return;
-            }
+                if (_disposed)
+                {
+                    return;
+                }
 
-            _disposed = true;
+                _disposed = true;
+            }
 
             _serverCancellationTokenSource?.Cancel();
             _listener?.Stop();
@@ -416,11 +421,27 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
                 _clients.Clear();
             }
 
-            _pollingCoordinator.SnapshotUpdated -= OnSnapshotUpdated;
+            _pollingCoordinator.SnapshotUpdated     -= OnSnapshotUpdated;
+            _pollingCoordinator.SnapshotRelocalized -= OnSnapshotRelocalized;
 
             _pollingCoordinator.Dispose();
             _service.Dispose();
             _historyRecorder?.Dispose();
+        }
+
+        /// <summary>
+        /// Applies the host's current language preference when the service inherits it.
+        /// </summary>
+        public void RefreshInheritedLanguage()
+        {
+            lock (_configurationLock)
+            {
+                if (!_disposed && string.IsNullOrWhiteSpace(_options.Language)
+                 && _optionsPersistence is IHardwareMonitorServiceLanguagePolicy)
+                {
+                    ApplyServiceLanguage(_options.Language);
+                }
+            }
         }
 
         /// <summary>
@@ -2009,6 +2030,16 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
         }
 
         /// <summary>
+        /// Publishes a snapshot containing refreshed localized metadata.
+        /// </summary>
+        /// <param name="sender">The polling coordinator.</param>
+        /// <param name="snapshot">The snapshot to publish.</param>
+        private void OnSnapshotRelocalized(object sender, HardwareMonitorSnapshot snapshot)
+        {
+            Publish(snapshot);
+        }
+
+        /// <summary>
         /// Checks the identifiers and threshold of an incoming sensor warning rule.
         /// </summary>
         /// <param name="rule">The rule to validate.</param>
@@ -2280,15 +2311,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
                     $"Diagnostic log level changed from {previousLogLevel} to {configuration.LogLevel}.");
             }
 
-            if (_optionsPersistence is IHardwareMonitorServiceLanguagePolicy languagePolicy)
-            {
-                _options.Language = languagePolicy.ApplyLanguage(configuration.Language);
-            }
-            else
-            {
-                _options.Language = HardwareMonitoringCulture.Normalize(configuration.Language);
-                HardwareMonitoringCulture.SetCurrent(_options.Language);
-            }
+            _options.Language = ApplyServiceLanguage(configuration.Language);
 
             _options.KeepServiceRunningOnExit = configuration.KeepServiceRunningOnExit;
             _options.StartWithOperatingSystem = configuration.StartWithOperatingSystem;
@@ -2318,16 +2341,49 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
                 _options.ServerCertificatePassword = configuration.ServerCertificatePassword;
             }
 
-            ApplyHardwareMonitoringOptions(
-                new HardwareMonitorSubscriptionOptions
-                {
-                    RediscoveryInterval  = configuration.RediscoveryInterval,
-                    IncludeHiddenSensors = configuration.IncludeHiddenSensors,
-                    HardwareOptions      = configuration.HardwareOptions,
-                });
+            if (_options.RediscoveryInterval  != configuration.RediscoveryInterval
+             || _options.IncludeHiddenSensors != configuration.IncludeHiddenSensors
+             || !HardwareMonitorHardwareOptions.AreEquivalent(_options.HardwareOptions, configuration.HardwareOptions))
+            {
+                ApplyHardwareMonitoringOptions(
+                    new HardwareMonitorSubscriptionOptions
+                    {
+                        RediscoveryInterval  = configuration.RediscoveryInterval,
+                        IncludeHiddenSensors = configuration.IncludeHiddenSensors,
+                        HardwareOptions      = configuration.HardwareOptions,
+                    });
+            }
 
             // Wake the polling coordinator after all related options have been applied as one configuration update.
             _pollingCoordinator.NotifyRuntimeOptionsChanged();
+        }
+
+        /// <summary>
+        /// Applies a language preference. Requests new snapshot metadata when the effective culture changes.
+        /// </summary>
+        /// <param name="language">The requested service language.</param>
+        /// <returns>The language preference to persist.</returns>
+        private string ApplyServiceLanguage(string language)
+        {
+            var previousCulture = CultureInfo.DefaultThreadCurrentUICulture;
+            string preference;
+
+            if (_optionsPersistence is IHardwareMonitorServiceLanguagePolicy languagePolicy)
+            {
+                preference = languagePolicy.ApplyLanguage(language);
+            }
+            else
+            {
+                preference = HardwareMonitoringCulture.Normalize(language);
+                HardwareMonitoringCulture.SetCurrent(preference);
+            }
+
+            if (!Equals(previousCulture, CultureInfo.DefaultThreadCurrentUICulture))
+            {
+                _pollingCoordinator.RequestLocalizationRefresh();
+            }
+
+            return preference;
         }
 
         /// <summary>
@@ -2626,10 +2682,9 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
 
                 if (role == HardwareMonitorAccessRole.Local
                  && string.IsNullOrWhiteSpace(_options.Language)
-                 && _optionsPersistence is IHardwareMonitorServiceLanguagePolicy languagePolicy)
+                 && _optionsPersistence is IHardwareMonitorServiceLanguagePolicy)
                 {
-                    // Refresh the effective culture. Keep the saved inheritance preference unchanged.
-                    _ = languagePolicy.ApplyLanguage(_options.Language);
+                    ApplyServiceLanguage(_options.Language);
                 }
 
                 var session = new ClientSession(

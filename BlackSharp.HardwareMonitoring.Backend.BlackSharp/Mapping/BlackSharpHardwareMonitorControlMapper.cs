@@ -22,9 +22,10 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping
         /// <param name="control">The hardware control to map.</param>
         /// <param name="previous">The previous model, or null for an initial mapping.</param>
         /// <returns>The previous model when its values match, or a new model with the current values.</returns>
+        /// <exception cref="InvalidOperationException">The control has no ID.</exception>
         internal static ControlModel MapControl(IControl control, ControlModel previous)
         {
-            var controlID       = BlackSharpHardwareMonitorModelMapper.GetControlID(control);
+            var controlID       = BlackSharpHardwareMonitorModelMapper.RequireProviderID(control.ID, control);
             var name            = control.Name ?? string.Empty;
             var controlKind     = MapControlKind(control.ControlType);
             var writeSafetyNote = control.WriteSafetyNote ?? string.Empty;
