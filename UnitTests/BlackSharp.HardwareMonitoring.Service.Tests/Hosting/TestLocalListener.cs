@@ -17,6 +17,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
         /// </summary>
         private readonly string _name = "BlackSharp.Service.Tests." + Guid.NewGuid().ToString("N");
 
+        /// <summary>
+        /// Signals the availability of a server pipe waiting for a client.
+        /// </summary>
+        private readonly SemaphoreSlim _pendingAccept = new(0, 1);
+
         #endregion
 
         #region Public
@@ -30,7 +35,12 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
 
             try
             {
-                await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
+                var connection = pipe.WaitForConnectionAsync(cancellationToken);
+
+                // Signal the client once this pipe instance has started its accept operation.
+                _pendingAccept.Release();
+
+                await connection.ConfigureAwait(false);
                 return pipe;
             }
             catch
@@ -47,6 +57,9 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
         /// <returns>The connected stream owned by the caller.</returns>
         public async Task<Stream> ConnectAsync(CancellationToken cancellationToken)
         {
+            // Wait for this connection's server instance. Unix pipe instances share a listening socket.
+            await _pendingAccept.WaitAsync(cancellationToken).ConfigureAwait(false);
+
             var pipe = new NamedPipeClientStream(".", _name, PipeDirection.InOut, PipeOptions.Asynchronous);
 
             try
@@ -62,9 +75,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
         }
 
         /// <inheritdoc/>
-        public void Dispose()
-        {
-        }
+        public void Dispose() => _pendingAccept.Dispose();
 
         #endregion
     }

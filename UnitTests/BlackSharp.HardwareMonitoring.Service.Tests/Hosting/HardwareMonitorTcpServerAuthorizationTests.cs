@@ -677,7 +677,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                     await HardwareMonitorProtocolStream.WriteMessageAsync(
                         stream, new HelloProtocolMessage { RequestID = 1 }, source.Token);
 
-                    await ReadResponseAsync(stream, 1);
+                    var response = await ReadResponseAsync(stream, 1);
+
+                    Assert.AreEqual(HardwareMonitorProtocolMessageKind.HelloResult, response.Kind);
+                    Assert.AreEqual(HardwareMonitorAccessRole.Local,
+                        response.ToMessage<HelloResultProtocolMessage>().Capabilities.AccessRole);
                 }
 
                 // Assert
