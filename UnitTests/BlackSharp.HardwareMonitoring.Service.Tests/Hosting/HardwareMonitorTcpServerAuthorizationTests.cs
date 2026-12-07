@@ -903,6 +903,9 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             // Arrange
             const string token = "history-test-token-with-at-least-32-characters";
 
+            // The polling coordinator admits one iteration at a time.
+            const int requiredPostDisconnectRevisions = 2;
+
             var directory = Path.Combine(Path.GetTempPath(), "BlackSharp-History-Service-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
 
@@ -923,11 +926,13 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 },
             };
 
+            var backend = new TestBackend(true);
+
             using var localListener = new TestLocalListener();
 
             using var server = new HardwareMonitorTcpServer(
                 options,
-                [new TestBackendFactory(true)],
+                [new TestBackendFactory(backend)],
                 localListener,
                 remoteUpdateLauncher: new TestRemoteUpdateLauncher());
 
@@ -936,8 +941,8 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
 
             try
             {
-                var endUtc   = DateTime.UtcNow.AddMinutes(1);
-                var startUtc = endUtc.AddMinutes(-2);
+                var startUtc = DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
+                var endUtc   = DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc);
 
                 using (var client = await ConnectAsync(options.Port, token))
                 {
@@ -979,10 +984,12 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                     await Task.Delay(20, timeout.Token);
                 }
 
-                var disconnectedUtc = DateTime.UtcNow.AddTicks(1);
-                IReadOnlyList<RecordedSensorSample> savedReadings = Array.Empty<RecordedSensorSample>();
+                var lastObservedRevision = backend.SnapshotRevision;
 
-                // Read the samples recorded after the last subscription was removed.
+                IReadOnlyList<RecordedSensorSample> savedReadings;
+                int postDisconnectRevisionCount;
+
+                // Read the saved samples and count distinct revisions newer than the observed revision.
                 do
                 {
                     timeout.Token.ThrowIfCancellationRequested();
@@ -992,14 +999,22 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                         Path.Combine(directory, SqliteSensorHistoryRepositoryFactory.DefaultDatabaseFileName));
 
                     savedReadings = await repository.ReadAsync(
-                        "device", "temperature", disconnectedUtc, endUtc, 16, timeout.Token);
+                        "device", "temperature", startUtc, endUtc,
+                        HardwareMonitorProtocolDefaults.MaximumRecordedHistorySamples, timeout.Token);
+
+                    postDisconnectRevisionCount = savedReadings
+                        .Select(reading => reading.Value)
+                        .Where(revision => revision > lastObservedRevision)
+                        .Distinct()
+                        .Take(requiredPostDisconnectRevisions)
+                        .Count();
                 }
-                while (savedReadings.Count == 0);
+                while (postDisconnectRevisionCount < requiredPostDisconnectRevisions);
 
                 // Assert
                 Assert.IsFalse(demand.HasSubscribers);
-                Assert.IsNotEmpty(savedReadings);
 
+                Assert.AreEqual(requiredPostDisconnectRevisions, postDisconnectRevisionCount);
                 Assert.IsTrue(savedReadings.All(reading => reading.Value.HasValue));
             }
             finally
@@ -1215,8 +1230,10 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 new TestRemoteUpdateLauncher());
 
             using var serverSource = new CancellationTokenSource();
+            using var timeout      = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
-            var serverTask = server.RunAsync(serverSource.Token, true);
+            var requestToken = timeout.Token;
+            var serverTask   = server.RunAsync(serverSource.Token, true);
 
             var connectionOptions = new HardwareMonitorConnectionOptions
             {
@@ -1252,10 +1269,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 Assert.AreEqual(subscriptionOptions.UpdateInterval     , client.UpdateInterval     );
                 Assert.AreEqual(subscriptionOptions.RediscoveryInterval, client.RediscoveryInterval);
 
-                var discovered = await client.DiscoverHardwareAsync(CancellationToken.None);
+                var discovered = await client.DiscoverHardwareAsync(requestToken);
                 client.UpdateInterval = TimeSpan.FromMilliseconds(25);
-                var refreshed = await client.RefreshHardwareAsync(CancellationToken.None);
-                var latency   = await client.MeasureRoundTripDurationAsync(CancellationToken.None);
+
+                var refreshed = await client.RefreshHardwareAsync(requestToken);
+                var latency   = await client.MeasureRoundTripDurationAsync(requestToken);
 
                 Assert.IsGreaterThan(0L, discovered.SnapshotRevision);
 
@@ -1270,8 +1288,8 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 Assert.IsTrue(client.Capabilities?.SupportsServiceProcessCpuSampling == true);
                 IHardwareMonitorProcessDiagnosticsClient diagnosticsClient = client;
 
-                var previousCpuSample = await diagnosticsClient.GetServiceProcessCpuSampleAsync();
-                var currentCpuSample  = await diagnosticsClient.GetServiceProcessCpuSampleAsync();
+                var previousCpuSample = await diagnosticsClient.GetServiceProcessCpuSampleAsync(requestToken);
+                var currentCpuSample  = await diagnosticsClient.GetServiceProcessCpuSampleAsync(requestToken);
 
                 Assert.AreEqual(Environment.ProcessorCount, currentCpuSample.ProcessorCount);
 
@@ -1293,11 +1311,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                     Threshold  = 50,
                 };
 
-                Assert.IsEmpty(await client.GetSensorWarningRulesAsync(CancellationToken.None));
+                Assert.IsEmpty(await client.GetSensorWarningRulesAsync(requestToken));
 
-                await client.UpsertSensorWarningRuleAsync(warningRule, CancellationToken.None);
+                await client.UpsertSensorWarningRuleAsync(warningRule, requestToken);
 
-                var savedWarningRules = await client.GetSensorWarningRulesAsync(CancellationToken.None);
+                var savedWarningRules = await client.GetSensorWarningRulesAsync(requestToken);
 
                 Assert.HasCount(1, savedWarningRules);
 
@@ -1306,20 +1324,20 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
 
                 Assert.IsGreaterThan(0, optionsPersistence.SaveCount);
 
-                await client.RemoveSensorWarningRuleAsync(warningRule.ID, CancellationToken.None);
+                await client.RemoveSensorWarningRuleAsync(warningRule.ID, requestToken);
 
-                Assert.IsEmpty(await client.GetSensorWarningRulesAsync(CancellationToken.None));
+                Assert.IsEmpty(await client.GetSensorWarningRulesAsync(requestToken));
 
                 var report = await client.GetHardwareReportAsync(
                     HardwareMonitorReportKind.Extended,
-                    CancellationToken.None);
+                    requestToken);
 
                 Assert.AreEqual(HardwareMonitorReportKind.Extended, report.ReportKind);
 
                 StringAssert.Contains(report.ReportText, "Test hardware report");
                 StringAssert.Contains(report.ReportText, "HardwareMonitorClientConfiguration");
 
-                var acpi = await client.GetACPITablesAsync(CancellationToken.None);
+                var acpi = await client.GetACPITablesAsync(requestToken);
 
                 Assert.HasCount(1, acpi.Tables);
                 Assert.HasCount(1, acpi.Issues);
@@ -1330,13 +1348,13 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 Assert.AreEqual((byte)'S', acpi.Tables[0].Data[0]);
                 Assert.AreEqual((byte)0xA5, acpi.Tables[0].Data[ACPITestTableLength - 1]);
 
-                var automatic = await client.TrySetAutomaticFanControlAsync("hardware", "control", CancellationToken.None);
-                var manual    = await client.TrySetManualFanDutyPercentAsync("hardware", "control", 37, CancellationToken.None);
+                var automatic = await client.TrySetAutomaticFanControlAsync("hardware", "control", requestToken);
+                var manual    = await client.TrySetManualFanDutyPercentAsync("hardware", "control", 37, requestToken);
 
                 Assert.IsFalse(automatic.IsSuccess);
                 Assert.IsFalse(manual.IsSuccess);
 
-                await client.SetServiceUpdateIntervalAsync(TimeSpan.FromMilliseconds(200), CancellationToken.None);
+                await client.SetServiceUpdateIntervalAsync(TimeSpan.FromMilliseconds(200), requestToken);
 
                 Assert.AreEqual(TimeSpan.FromMilliseconds(200), client.ServiceUpdateInterval);
 
@@ -1346,7 +1364,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                         PowerMonitor = TimeSpan.FromMilliseconds(100),
                         Storage      = TimeSpan.FromSeconds(30),
                     },
-                    CancellationToken.None);
+                    requestToken);
 
                 Assert.AreEqual(TimeSpan.FromMilliseconds(100), client.HardwareCategoryUpdateIntervals.PowerMonitor);
                 Assert.AreEqual(TimeSpan.FromSeconds(30)      , client.HardwareCategoryUpdateIntervals.Storage);
@@ -1360,9 +1378,9 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                         IncludeHiddenSensors = false,
                         HardwareOptions      = CreateEmptyHardwareOptions(),
                     },
-                    CancellationToken.None);
+                    requestToken);
 
-                var serviceConfiguration = await client.GetServiceConfigurationAsync(CancellationToken.None);
+                var serviceConfiguration = await client.GetServiceConfigurationAsync(requestToken);
 
                 Assert.IsNotNull(serviceConfiguration.Configuration);
 
@@ -1388,14 +1406,14 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                     UseTLS                    = false,
                     ServerCertificatePassword = "preserved-password",
                 };
-                await client.UpdateServiceConfigurationAsync(updatedConfiguration, CancellationToken.None);
+                await client.UpdateServiceConfigurationAsync(updatedConfiguration, requestToken);
 
                 Assert.AreEqual(updatedConfiguration.ServiceUpdateInterval, client.ServiceUpdateInterval);
                 Assert.AreEqual(LogLevel.Debug, options.LogLevel);
 
                 Assert.IsTrue(options.EnableIoctlLogging);
 
-                var appliedConfiguration = await client.GetServiceConfigurationAsync(CancellationToken.None);
+                var appliedConfiguration = await client.GetServiceConfigurationAsync(requestToken);
 
                 Assert.AreEqual(LogLevel.Debug, appliedConfiguration.Configuration.LogLevel);
 
@@ -1404,10 +1422,10 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 Assert.IsGreaterThan(0, optionsPersistence.SaveCount);
 
                 var updateClient   = new TcpRemoteUpdateClient(connectionOptions);
-                var checkedStatus  = await updateClient.CheckAsync(true, CancellationToken.None);
-                var startedStatus  = await updateClient.StartAsync(string.Empty, false, CancellationToken.None, 1);
-                var currentStatus  = await updateClient.GetStatusAsync(CancellationToken.None);
-                var canceledStatus = await updateClient.CancelAsync(startedStatus.JobID, CancellationToken.None);
+                var checkedStatus  = await updateClient.CheckAsync(true, requestToken);
+                var startedStatus  = await updateClient.StartAsync(string.Empty, false, requestToken, 1);
+                var currentStatus  = await updateClient.GetStatusAsync(requestToken);
+                var canceledStatus = await updateClient.CancelAsync(startedStatus.JobID, requestToken);
 
                 Assert.AreEqual(RemoteUpdateJobState.UpdateAvailable, checkedStatus.State );
                 Assert.AreEqual(RemoteUpdateJobState.WaitingForUser , startedStatus.State );
@@ -1424,23 +1442,23 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                         Enabled = true,
                     },
                 };
-                await client.UpdateCredentialsAsync(credentialUpdates, CancellationToken.None);
+                await client.UpdateCredentialsAsync(credentialUpdates, requestToken);
                 client.ApplyConnectionOptions(connectionOptions);
 
-                Assert.IsGreaterThanOrEqualTo(0L, await client.MeasureRoundTripDurationAsync(CancellationToken.None));
+                Assert.IsGreaterThanOrEqualTo(0L, await client.MeasureRoundTripDurationAsync(requestToken));
 
                 await client.UpdateServiceConfigurationAndCredentialsAsync(
                     updatedConfiguration,
                     credentialUpdates,
-                    CancellationToken.None);
+                    requestToken);
 
                 Assert.AreEqual(updatedConfiguration.ServiceUpdateInterval, client.ServiceUpdateInterval);
 
                 client.ApplyConnectionOptions(connectionOptions);
 
-                Assert.IsGreaterThanOrEqualTo(0L, await client.MeasureRoundTripDurationAsync(CancellationToken.None));
+                Assert.IsGreaterThanOrEqualTo(0L, await client.MeasureRoundTripDurationAsync(requestToken));
 
-                var restart = await client.RestartServiceAsync(CancellationToken.None);
+                var restart = await client.RestartServiceAsync(requestToken);
 
                 Assert.IsTrue(restart.IsSuccess);
 
@@ -2283,12 +2301,12 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             #region Constructor
 
             /// <summary>
-            /// Initializes a backend factory with an optional synthetic sensor.
+            /// Initializes a backend factory with an optional test backend.
             /// </summary>
-            /// <param name="includeSensor">Whether snapshots contain a sensor.</param>
-            public TestBackendFactory(bool includeSensor = false)
+            /// <param name="backend">The test backend to return, or <see langword="null"/> to create one.</param>
+            public TestBackendFactory(TestBackend backend = null)
             {
-                _includeSensor = includeSensor;
+                _backend = backend;
             }
 
             #endregion
@@ -2296,9 +2314,9 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             #region Fields
 
             /// <summary>
-            /// Selects whether created backends publish a synthetic sensor.
+            /// The test backend supplied to the factory, or <see langword="null"/>.
             /// </summary>
-            private readonly bool _includeSensor;
+            private readonly TestBackend _backend;
 
             #endregion
 
@@ -2314,7 +2332,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             /// <inheritdoc/>
             public IHardwareMonitorBackend Create(HardwareMonitorServiceOptions options)
             {
-                return new TestBackend(_includeSensor);
+                return _backend ?? new TestBackend(false);
             }
 
             #endregion
@@ -2369,6 +2387,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
 
             /// <inheritdoc/>
             public TimeSpan RediscoveryInterval { get; set; } = TimeSpan.FromMinutes(1);
+
+            /// <summary>
+            /// Gets the latest revision assigned to a snapshot.
+            /// </summary>
+            internal long SnapshotRevision => Interlocked.Read(ref _revision);
 
             #endregion
 
@@ -2442,9 +2465,12 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             public Task<HardwareMonitorSnapshot> RefreshHardwareAsync(CancellationToken cancellationToken)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+
+                var revision = Interlocked.Increment(ref _revision);
+
                 CurrentSnapshot = new HardwareMonitorSnapshot
                 {
-                    SnapshotRevision = ++_revision,
+                    SnapshotRevision = revision,
                     TimestampUtc     = DateTime.UtcNow,
                     Hardware         = _includeSensor
                         ? [new HardwareModel
@@ -2453,7 +2479,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                             Sensors    = [new SensorModel
                             {
                                 SensorID = "temperature",
-                                Value    = _revision,
+                                Value    = revision,
                             }],
                         }]
                         : Array.Empty<HardwareModel>(),

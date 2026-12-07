@@ -1,5 +1,6 @@
 ﻿// SPDX-License-Identifier: MPL-2.0
 
+using BlackSharp.HardwareMonitoring.ApplicationUpdates.CommandLine;
 using BlackSharp.HardwareMonitoring.ApplicationUpdates.Configuration;
 using BlackSharp.HardwareMonitoring.Contracts.Configuration;
 using BlackSharp.HardwareMonitoring.Contracts.Protocol;
@@ -9,9 +10,9 @@ using BlackSharp.HardwareMonitoring.Service.Backends;
 using BlackSharp.HardwareMonitoring.Service.Hosting;
 using BlackSharp.HardwareMonitoring.Service.Tests.Hosting;
 using BlackSharp.HardwareMonitoring.Service.Updates;
+using System.Diagnostics;
 using System.Net;
 using System.Reflection;
-using PlatformOperatingSystem = BlackSharp.Core.Platform.OperatingSystem;
 
 namespace BlackSharp.HardwareMonitoring.Service.Tests.Infrastructure
 {
@@ -120,49 +121,71 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Infrastructure
         }
 
         /// <summary>
-        /// Verifies both updater executable selection and missing-updater reporting.
+        /// Verifies updater executable selection, command-line options and missing-updater reporting.
         /// </summary>
         [TestMethod]
         public async Task RemoteUpdateLauncherSelectsAvailableUpdaterForms()
         {
             // Arrange
-            var directory  = Path.Combine(Path.GetTempPath(), "hardware-monitor-launch-tests", Guid.NewGuid().ToString("N"));
-            var statusPath = Path.Combine(directory, "status.json");
+            var directory        = Path.Combine(Path.GetTempPath(), "hardware-monitor-launch-tests", Guid.NewGuid().ToString("N"));
+            var statusPath       = Path.Combine(directory, "status.json");
+            var updaterAssembly  = Path.Combine(directory, "updater.dll");
+            var updaterAppHost   = Path.Combine(directory, "updater.exe");
+            var applicationPath  = Path.Combine(directory, "application.exe");
+
             Directory.CreateDirectory(directory);
 
-            // Act and assert
             try
             {
+                File.WriteAllBytes(updaterAssembly, Array.Empty<byte>());
+                File.WriteAllBytes(applicationPath, Array.Empty<byte>());
+
                 var missingProduct = CreateProduct(
-                    updaterAssemblyName: "missing-updater.dll",
-                    updaterExecutableName: "missing-updater.exe");
+                    updaterAssemblyName: Path.Combine(directory, "missing-updater.dll"),
+                    updaterExecutableName: updaterAppHost);
+
                 var missingLauncher = new HardwareMonitorRemoteUpdateLauncher(statusPath, missingProduct);
+
+                // Act and assert
                 await Assert.ThrowsExactlyAsync<FileNotFoundException>(() =>
                     missingLauncher.LaunchAsync(new RemoteUpdateRequest(), "missing", CancellationToken.None));
 
-                var assemblyLauncher = new HardwareMonitorRemoteUpdateLauncher(statusPath, CreateProduct());
-                await assemblyLauncher.LaunchAsync(
+                var product  = CreateProduct(updaterAssemblyName: updaterAssembly, updaterExecutableName: updaterAppHost);
+                var launcher = new HardwareMonitorRemoteUpdateLauncher(statusPath, product);
+
+                var assemblyStart = launcher.CreateUpdaterStartInfo(
                     new RemoteUpdateRequest
                     {
                         Repair                         = true,
                         UserCancellationTimeoutSeconds = 1,
                     },
-                    "assembly-job",
-                    CancellationToken.None);
+                    "assembly-job");
 
-                var systemExecutable = GetExistingSystemExecutable();
-                var executableProduct = CreateProduct(updaterExecutableName: systemExecutable);
-                var executableLauncher = new HardwareMonitorRemoteUpdateLauncher(statusPath, executableProduct);
-                await executableLauncher.LaunchAsync(
+                Assert.AreEqual("dotnet", assemblyStart.FileName);
+                Assert.IsFalse(assemblyStart.UseShellExecute);
+
+                AssertProcessArgument(assemblyStart, updaterAssembly);
+                AssertProcessArgument(assemblyStart, UpdateCommandLine.StartRemoteUpdateArg);
+                AssertProcessArgument(assemblyStart, UpdateCommandLine.RepairArg);
+                AssertProcessArgument(assemblyStart, $"{UpdateCommandLine.UserCancellationTimeoutArg}=5");
+
+                File.WriteAllBytes(updaterAppHost, Array.Empty<byte>());
+
+                var executableStart = launcher.CreateUpdaterStartInfo(
                     new RemoteUpdateRequest { UserCancellationTimeoutSeconds = 500 },
-                    "executable-job",
-                    CancellationToken.None);
+                    "executable-job");
+
+                Assert.AreEqual(updaterAppHost, executableStart.FileName);
+                Assert.IsFalse(executableStart.UseShellExecute);
+
+                AssertProcessArgument(executableStart, $"{UpdateCommandLine.UserCancellationTimeoutArg}=300");
+                AssertProcessArgument(executableStart, $"{UpdateCommandLine.RemoteUpdateStatusPathArg}={statusPath}");
 
                 var applicationExecutableLauncher = new HardwareMonitorRemoteUpdateLauncher(
                     statusPath,
-                    CreateProduct(applicationExecutableName: systemExecutable));
+                    CreateProduct(applicationExecutableName: applicationPath));
 
-                Assert.AreEqual(systemExecutable, InvokeLauncherPath(applicationExecutableLauncher, "ResolveApplicationPath"));
+                Assert.AreEqual(applicationPath, InvokeLauncherPath(applicationExecutableLauncher, "ResolveApplicationPath"));
 
                 var applicationAssemblyPath = typeof(HardwareMonitorRemoteUpdateLauncher).Assembly.Location;
                 var applicationAssemblyLauncher = new HardwareMonitorRemoteUpdateLauncher(
@@ -391,22 +414,17 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Infrastructure
         #region Private
 
         /// <summary>
-        /// Retrieves an executable that is guaranteed to exist on the current supported test platform.
+        /// Verifies that a process configuration contains the expected argument.
         /// </summary>
-        /// <returns>The absolute executable path.</returns>
-        private static string GetExistingSystemExecutable()
+        /// <param name="startInfo">The process configuration.</param>
+        /// <param name="argument">The expected argument.</param>
+        private static void AssertProcessArgument(ProcessStartInfo startInfo, string argument)
         {
-            if (PlatformOperatingSystem.IsWindows())
-            {
-                return Path.Combine(Environment.SystemDirectory, "where.exe");
-            }
-
-            if (PlatformOperatingSystem.IsLinux())
-            {
-                return "/bin/true";
-            }
-
-            throw new PlatformNotSupportedException();
+#if NETFRAMEWORK
+            StringAssert.Contains(startInfo.Arguments, argument);
+#else
+            Assert.Contains(argument, startInfo.ArgumentList);
+#endif
         }
 
         private static ApplicationUpdateProduct CreateProduct(

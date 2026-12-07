@@ -119,6 +119,27 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            var startInfo = CreateUpdaterStartInfo(request, jobID);
+
+            using var process = Process.Start(startInfo)
+                ?? throw new InvalidOperationException("The remote updater could not be started.");
+
+            return Task.CompletedTask;
+        }
+
+        #endregion
+
+        #region Internal
+
+        /// <summary>
+        /// Selects the updater executable and builds its command line.
+        /// </summary>
+        /// <param name="request">The requested update options, or <see langword="null"/> to use defaults.</param>
+        /// <param name="jobID">The identifier included in the updater arguments.</param>
+        /// <returns>The updater process configuration.</returns>
+        /// <exception cref="FileNotFoundException">The updater or calling application path was not found.</exception>
+        internal ProcessStartInfo CreateUpdaterStartInfo(RemoteUpdateRequest request, string jobID)
+        {
             request ??= new RemoteUpdateRequest();
 
             var updaterExecutablePath = Path.Combine(AppContext.BaseDirectory, _product.UpdaterExecutableName);
@@ -174,10 +195,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
                 ServiceFrameworkCompatibility.AddProcessArgument(startInfo, UpdateCommandLine.RepairArg);
             }
 
-            using var process = Process.Start(startInfo)
-                ?? throw new InvalidOperationException("The remote updater could not be started.");
-
-            return Task.CompletedTask;
+            return startInfo;
         }
 
         #endregion
