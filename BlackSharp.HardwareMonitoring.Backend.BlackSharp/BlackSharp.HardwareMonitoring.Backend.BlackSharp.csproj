@@ -32,9 +32,9 @@
   <ItemGroup>
     <PackageReference Include="BlackSharp.Driver" Version="1.0.0" Condition="'$(BlackSharpUseLocalProjects)' != 'true' Or !Exists('..\..\BlackSharp.Driver\BlackSharp.Driver\BlackSharp.Driver.csproj')" />
     <ProjectReference Include="..\..\BlackSharp.Driver\BlackSharp.Driver\BlackSharp.Driver.csproj" Condition="'$(BlackSharpUseLocalProjects)' == 'true' And Exists('..\..\BlackSharp.Driver\BlackSharp.Driver\BlackSharp.Driver.csproj')" />
-    <PackageReference Include="BlackSharp.Hardware" Version="1.0.1" Condition="'$(BlackSharpUseLocalProjects)' != 'true' Or !Exists('..\..\BlackSharp.Hardware\BlackSharp.Hardware\BlackSharp.Hardware.csproj')" />
+    <PackageReference Include="BlackSharp.Hardware" Version="1.0.2" Condition="'$(BlackSharpUseLocalProjects)' != 'true' Or !Exists('..\..\BlackSharp.Hardware\BlackSharp.Hardware\BlackSharp.Hardware.csproj')" />
     <ProjectReference Include="..\..\BlackSharp.Hardware\BlackSharp.Hardware\BlackSharp.Hardware.csproj" Condition="'$(BlackSharpUseLocalProjects)' == 'true' And Exists('..\..\BlackSharp.Hardware\BlackSharp.Hardware\BlackSharp.Hardware.csproj')" />
-    <PackageReference Include="BlackSharp.Hardware.ACPI" Version="1.0.1" Condition="'$(BlackSharpUseLocalProjects)' != 'true' Or !Exists('..\..\BlackSharp.Hardware\BlackSharp.Hardware.ACPI\BlackSharp.Hardware.ACPI.csproj')" />
+    <PackageReference Include="BlackSharp.Hardware.ACPI" Version="1.0.2" Condition="'$(BlackSharpUseLocalProjects)' != 'true' Or !Exists('..\..\BlackSharp.Hardware\BlackSharp.Hardware.ACPI\BlackSharp.Hardware.ACPI.csproj')" />
     <ProjectReference Include="..\..\BlackSharp.Hardware\BlackSharp.Hardware.ACPI\BlackSharp.Hardware.ACPI.csproj" Condition="'$(BlackSharpUseLocalProjects)' == 'true' And Exists('..\..\BlackSharp.Hardware\BlackSharp.Hardware.ACPI\BlackSharp.Hardware.ACPI.csproj')" />
     <ProjectReference Include="..\BlackSharp.HardwareMonitoring.Contracts\BlackSharp.HardwareMonitoring.Contracts.csproj" />
     <ProjectReference Include="..\BlackSharp.HardwareMonitoring.Service\BlackSharp.HardwareMonitoring.Service.csproj" />

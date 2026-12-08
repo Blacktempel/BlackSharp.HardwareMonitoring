@@ -60,4 +60,7 @@
       <Platform Project="x64" />
     </Project>
   </Folder>
+  <Folder Name="/Version/">
+    <File Path="Versions/HARDWARE_MONITORING.VERSION" />
+  </Folder>
 </Solution>
