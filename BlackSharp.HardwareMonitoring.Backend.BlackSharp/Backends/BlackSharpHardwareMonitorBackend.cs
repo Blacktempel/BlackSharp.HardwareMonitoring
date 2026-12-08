@@ -11,6 +11,7 @@ using BlackSharp.Hardware.Abstractions.Interfaces;
 using BlackSharp.Hardware.Abstractions.Logging;
 using BlackSharp.Hardware.ACPI.Reader;
 using BlackSharp.Hardware.Constants;
+using BlackSharp.Hardware.Localization;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Factories;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping;
 using BlackSharp.HardwareMonitoring.Contracts.Configuration;
@@ -19,6 +20,7 @@ using BlackSharp.HardwareMonitoring.Contracts.Reporting;
 using BlackSharp.HardwareMonitoring.Contracts.Telemetry;
 using BlackSharp.HardwareMonitoring.Service.Backends;
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using HardwareMonitorEngine = BlackSharp.Hardware.HardwareMonitor;
 using MonitorHardwareKind = BlackSharp.HardwareMonitoring.Contracts.Telemetry.HardwareKind;
@@ -31,6 +33,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
     /// </summary>
     public sealed class BlackSharpHardwareMonitorBackend :
         IHardwareMonitorBackend,
+        IHardwareMonitorCultureBackend,
         IHardwareMonitorLoggingBackend,
         IHardwareMonitorIoctlLoggingBackend,
         IHardwareMonitorLocalizedSnapshotBackend
@@ -506,6 +509,13 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
 
                 _monitorSemaphore.Dispose();
             }
+        }
+
+        /// <inheritdoc/>
+        /// <exception cref="ArgumentNullException"><paramref name="culture"/> is <see langword="null"/>.</exception>
+        public void SetCulture(CultureInfo culture)
+        {
+            HardwareLocalization.Culture = culture ?? throw new ArgumentNullException(nameof(culture));
         }
 
         /// <inheritdoc/>

@@ -465,6 +465,14 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
         {
             ValidateOptions();
 
+            if (_service is IHardwareMonitorCultureBackend)
+            {
+                lock (_configurationLock)
+                {
+                    ApplyServiceLanguage(_options.Language);
+                }
+            }
+
             var historyOptions = _options.SensorHistoryRecording;
             var historyFactory = _historyRepositoryFactories[historyOptions.ProviderID];
 
@@ -2392,7 +2400,14 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
                 HardwareMonitoringCulture.SetCurrent(preference);
             }
 
-            if (!Equals(previousCulture, CultureInfo.DefaultThreadCurrentUICulture))
+            var effectiveCulture = CultureInfo.DefaultThreadCurrentUICulture;
+
+            if (_service is IHardwareMonitorCultureBackend cultureBackend)
+            {
+                cultureBackend.SetCulture(effectiveCulture ?? CultureInfo.CurrentUICulture);
+            }
+
+            if (!Equals(previousCulture, effectiveCulture))
             {
                 _pollingCoordinator.RequestLocalizationRefresh();
             }

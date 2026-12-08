@@ -15,6 +15,7 @@ using BlackSharp.HardwareMonitoring.Service.Hosting;
 using BlackSharp.HardwareMonitoring.Service.Runtime;
 using BlackSharp.HardwareMonitoring.Service.Updates;
 using BlackSharp.HardwareMonitoring.Tests;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -730,6 +731,71 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             Assert.AreEqual(expectedRefreshes, policy.ApplyCount);
             Assert.AreEqual(0, policy.SaveCount);
             Assert.AreEqual(language, options.Language);
+        }
+
+        /// <summary>
+        /// Verifies the effective backend culture at server startup.
+        /// </summary>
+        [TestMethod]
+        [DoNotParallelize] // Changes the process-wide default UI culture.
+        public async Task BackendReceivesEffectiveCultureAtStartupAndWhenInheritedLanguageChanges()
+        {
+            // Arrange
+            var originalCulture = CultureInfo.DefaultThreadCurrentUICulture;
+            var startupCulture  = CultureInfo.GetCultureInfo("en-US");
+            var updatedCulture  = CultureInfo.GetCultureInfo("de-DE");
+
+            var backend = new LocalizedTestBackend();
+            var policy  = new TestLanguagePolicy { EffectiveCulture = startupCulture };
+
+            var options         = new HardwareMonitorServiceOptions
+            {
+                AllowRemoteConnections   = false,
+                ConfigurationPath        = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "service.json"),
+                HardwareOptions          = CreateEmptyHardwareOptions(),
+                Language                 = string.Empty,
+                UpdateWithoutSubscribers = false,
+            };
+
+            using var listener = new TestLocalListener();
+            using var source   = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+            using var server   = new HardwareMonitorTcpServer(
+                options, [new TestBackendFactory(backend)], listener, policy, null, new TestRemoteUpdateLauncher());
+
+            CultureInfo.DefaultThreadCurrentUICulture = startupCulture;
+
+            try
+            {
+                // Act
+                var serverTask = server.RunAsync(source.Token);
+
+                try
+                {
+                    // Assert
+                    Assert.AreEqual(startupCulture, backend.Culture);
+
+                    // Act
+                    policy.EffectiveCulture = updatedCulture;
+                    server.RefreshInheritedLanguage();
+
+                    var refreshed = await backend.RefreshedCulture.WaitAsync(TimeSpan.FromSeconds(5));
+
+                    // Assert
+                    Assert.AreEqual(updatedCulture, refreshed);
+                    Assert.AreEqual(string.Empty, options.Language);
+                    Assert.AreEqual(0L, backend.SnapshotRevision);
+                }
+                finally
+                {
+                    source.Cancel();
+                    await serverTask.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+            }
+            finally
+            {
+                CultureInfo.DefaultThreadCurrentUICulture = originalCulture;
+            }
         }
 
         /// <summary>
@@ -2140,6 +2206,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             public string RequestedLanguage { get; private set; }
 
             /// <summary>
+            /// Gets or sets the optional culture applied to the process.
+            /// </summary>
+            internal CultureInfo EffectiveCulture { get; set; }
+
+            /// <summary>
             /// Gets the number of captured saves.
             /// </summary>
             public int SaveCount { get; private set; }
@@ -2159,6 +2230,11 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 ++ApplyCount;
 
                 RequestedLanguage = language;
+
+                if (EffectiveCulture != null)
+                {
+                    CultureInfo.DefaultThreadCurrentUICulture = EffectiveCulture;
+                }
 
                 return language?.Trim() ?? string.Empty;
             }
@@ -2320,9 +2396,75 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
         }
 
         /// <summary>
+        /// Captures the service culture used by a metadata refresh.
+        /// </summary>
+        private sealed class LocalizedTestBackend : TestBackend, IHardwareMonitorCultureBackend, IHardwareMonitorLocalizedSnapshotBackend
+        {
+            #region Constructor
+
+            /// <summary>
+            /// Initializes the backend with an empty snapshot.
+            /// </summary>
+            internal LocalizedTestBackend()
+                : base(false)
+            {
+            }
+
+            #endregion
+
+            #region Fields
+
+            /// <summary>
+            /// Stores the last culture supplied by the service.
+            /// </summary>
+            private CultureInfo _culture;
+
+            /// <summary>
+            /// Signals the culture observed by a presentation refresh.
+            /// </summary>
+            private readonly TaskCompletionSource<CultureInfo> _refreshedCulture = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            #endregion
+
+            #region Properties
+
+            /// <summary>
+            /// Gets the last culture supplied by the service.
+            /// </summary>
+            internal CultureInfo Culture => Volatile.Read(ref _culture);
+
+            /// <summary>
+            /// Gets the culture observed by the first presentation refresh.
+            /// </summary>
+            internal Task<CultureInfo> RefreshedCulture => _refreshedCulture.Task;
+
+            #endregion
+
+            #region Public
+
+            /// <inheritdoc/>
+            public void SetCulture(CultureInfo culture)
+            {
+                Volatile.Write(ref _culture, culture);
+            }
+
+            /// <inheritdoc/>
+            public Task<HardwareMonitorSnapshot> RefreshLocalizedSnapshotAsync(CancellationToken cancellationToken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                _refreshedCulture.TrySetResult(Culture);
+
+                return Task.FromResult(CurrentSnapshot);
+            }
+
+            #endregion
+        }
+
+        /// <summary>
         /// Supplies deterministic hardware snapshots for server authorization tests.
         /// </summary>
-        sealed class TestBackend : IHardwareMonitorBackend
+        private class TestBackend : IHardwareMonitorBackend
         {
             #region Constructor
 

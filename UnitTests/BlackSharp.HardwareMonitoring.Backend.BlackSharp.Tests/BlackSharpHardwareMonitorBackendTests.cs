@@ -4,10 +4,13 @@ using BlackSharp.Core.Logging;
 using BlackSharp.Driver.Logging;
 using BlackSharp.Driver.Services.Linux;
 using BlackSharp.Hardware.Abstractions.Logging;
+using BlackSharp.Hardware.Localization;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Factories;
 using BlackSharp.HardwareMonitoring.Contracts.Configuration;
 using BlackSharp.HardwareMonitoring.Contracts.Protocol;
+using BlackSharp.HardwareMonitoring.Service.Backends;
+using System.Globalization;
 using HardwareMonitorEngine = BlackSharp.Hardware.HardwareMonitor;
 using PlatformOperatingSystem = BlackSharp.Core.Platform.OperatingSystem;
 using StorageFacade = BlackSharp.Hardware.Storage.Storage;
@@ -96,6 +99,34 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
             if (Directory.Exists(_testDirectory))
             {
                 Directory.Delete(_testDirectory, recursive: true);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that the backend applies the service culture to hardware translations.
+        /// </summary>
+        [TestMethod]
+        public void SetCultureAppliesTheServiceCultureToHardwareTranslations()
+        {
+            // Arrange
+            using var backend = new BlackSharpHardwareMonitorBackend();
+            IHardwareMonitorCultureBackend cultureBackend = backend;
+
+            var originalCulture = HardwareLocalization.Culture;
+            var serviceCulture  = CultureInfo.GetCultureInfo("de-DE");
+
+            try
+            {
+                // Act
+                cultureBackend.SetCulture(serviceCulture);
+
+                // Assert
+                Assert.AreSame(serviceCulture, HardwareLocalization.CurrentCulture);
+                Assert.ThrowsExactly<ArgumentNullException>(() => cultureBackend.SetCulture(null));
+            }
+            finally
+            {
+                HardwareLocalization.Culture = originalCulture;
             }
         }
 
