@@ -14,7 +14,7 @@ using BlackSharp.HardwareMonitoring.Service.Backends;
 using BlackSharp.HardwareMonitoring.Service.Hosting;
 using BlackSharp.HardwareMonitoring.Service.Runtime;
 using BlackSharp.HardwareMonitoring.Service.Updates;
-using Microsoft.Data.Sqlite;
+using BlackSharp.HardwareMonitoring.Tests;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -261,9 +261,14 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
 
         /// <summary>
         /// Verifies that access roles govern service polling interval changes.
+        /// Verifies that the server persists credential updates in its default JSON file.
         /// </summary>
+        /// <remarks>
+        /// The configuration update applies the service culture to the entire test process.
+        /// </remarks>
         /// <returns>A task that completes after both access roles are exercised.</returns>
         [TestMethod]
+        [DoNotParallelize]
         public async Task UserIsReadOnlyAndAdministratorCanPersistServiceInterval()
         {
             // Arrange
@@ -759,7 +764,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             };
 
             var registration = new TestStartupPriorityRegistration();
-            var persistence  = new TestOptionsPersistence();
+            var persistence  = new TestLanguagePolicy();
 
             using var localListener = new TestLocalListener();
 
@@ -848,7 +853,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             };
 
             var registration = supportsPriority ? new TestStartupPriorityRegistration() : new TestStartupRegistration();
-            var persistence = new TestOptionsPersistence();
+            var persistence = new TestLanguagePolicy();
             using var localListener = new TestLocalListener();
 
             using var server = new HardwareMonitorTcpServer(
@@ -906,7 +911,9 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             // The polling coordinator admits one iteration at a time.
             const int requiredPostDisconnectRevisions = 2;
 
-            var directory = Path.Combine(Path.GetTempPath(), "BlackSharp-History-Service-" + Guid.NewGuid().ToString("N"));
+            var directory    = Path.Combine(Path.GetTempPath(), "BlackSharp-History-Service-" + Guid.NewGuid().ToString("N"));
+            var databasePath = Path.Combine(directory, SqliteSensorHistoryRepositoryFactory.DefaultDatabaseFileName);
+
             Directory.CreateDirectory(directory);
 
             var options = new HardwareMonitorServiceOptions
@@ -995,8 +1002,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                     timeout.Token.ThrowIfCancellationRequested();
                     await Task.Delay(20, timeout.Token);
 
-                    using var repository = new SqliteSensorHistoryRepository(
-                        Path.Combine(directory, SqliteSensorHistoryRepositoryFactory.DefaultDatabaseFileName));
+                    using var repository = new SqliteSensorHistoryRepository(databasePath);
 
                     savedReadings = await repository.ReadAsync(
                         "device", "temperature", startUtc, endUtc,
@@ -1023,7 +1029,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 await serverTask.WaitAsync(TimeSpan.FromSeconds(3));
 
                 server.Dispose();
-                SqliteConnection.ClearAllPools();
+                SqliteHistoryTestPool.Clear(databasePath);
 
                 Directory.Delete(directory, true);
             }
@@ -1214,7 +1220,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 },
             };
             var localServiceManager = new TestLocalServiceManager();
-            var optionsPersistence  = new TestOptionsPersistence();
+            var optionsPersistence  = new TestLanguagePolicy();
 
             using var localListener = new TestLocalListener();
 
@@ -2111,31 +2117,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 EnsureStartedCount++;
 
                 return Task.CompletedTask;
-            }
-
-            #endregion
-        }
-
-        /// <summary>
-        /// Captures service option persistence requests in memory.
-        /// </summary>
-        sealed class TestOptionsPersistence : IHardwareMonitorServiceOptionsPersistence
-        {
-            #region Properties
-
-            /// <summary>
-            /// Gets the number of captured saves.
-            /// </summary>
-            public int SaveCount { get; private set; }
-
-            #endregion
-
-            #region Public
-
-            /// <inheritdoc/>
-            public void Save(HardwareMonitorServiceOptions options)
-            {
-                ++SaveCount;
             }
 
             #endregion

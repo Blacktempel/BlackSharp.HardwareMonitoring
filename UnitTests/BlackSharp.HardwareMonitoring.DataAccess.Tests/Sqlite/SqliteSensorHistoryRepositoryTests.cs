@@ -4,6 +4,7 @@ using BlackSharp.HardwareMonitoring.Contracts.Export;
 using BlackSharp.HardwareMonitoring.Contracts.Protocol;
 using BlackSharp.HardwareMonitoring.DataAccess.Models;
 using BlackSharp.HardwareMonitoring.DataAccess.Sqlite;
+using BlackSharp.HardwareMonitoring.Tests;
 using Microsoft.Data.Sqlite;
 
 namespace BlackSharp.HardwareMonitoring.DataAccess.Tests.Sqlite
@@ -69,7 +70,7 @@ namespace BlackSharp.HardwareMonitoring.DataAccess.Tests.Sqlite
             }
             finally
             {
-                DeleteTestDirectory(directory);
+                DeleteTestDirectory(directory, databasePath);
             }
         }
 
@@ -113,7 +114,7 @@ namespace BlackSharp.HardwareMonitoring.DataAccess.Tests.Sqlite
             }
             finally
             {
-                DeleteTestDirectory(directory);
+                DeleteTestDirectory(directory, databasePath);
             }
         }
 
@@ -156,7 +157,7 @@ namespace BlackSharp.HardwareMonitoring.DataAccess.Tests.Sqlite
             }
             finally
             {
-                DeleteTestDirectory(directory);
+                DeleteTestDirectory(directory, databasePath);
             }
         }
 
@@ -186,7 +187,7 @@ namespace BlackSharp.HardwareMonitoring.DataAccess.Tests.Sqlite
                 // Act
                 await repository.SaveMetadataAsync(metadata, CancellationToken.None);
 
-                using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly");
+                using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
                 connection.Open();
 
                 using var command = connection.CreateCommand();
@@ -202,7 +203,7 @@ namespace BlackSharp.HardwareMonitoring.DataAccess.Tests.Sqlite
             }
             finally
             {
-                DeleteTestDirectory(directory);
+                DeleteTestDirectory(directory, databasePath);
             }
         }
 
@@ -226,9 +227,10 @@ namespace BlackSharp.HardwareMonitoring.DataAccess.Tests.Sqlite
         /// Releases SQLite handles and removes an isolated test directory.
         /// </summary>
         /// <param name="directory">The directory created by this test.</param>
-        private static void DeleteTestDirectory(string directory)
+        /// <param name="databasePath">The repository database created by this test.</param>
+        private static void DeleteTestDirectory(string directory, string databasePath)
         {
-            SqliteConnection.ClearAllPools();
+            SqliteHistoryTestPool.Clear(databasePath);
 
             if (Directory.Exists(directory))
             {

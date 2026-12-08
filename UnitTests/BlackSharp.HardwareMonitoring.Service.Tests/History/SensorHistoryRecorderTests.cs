@@ -7,6 +7,7 @@ using BlackSharp.HardwareMonitoring.Contracts.Protocol;
 using BlackSharp.HardwareMonitoring.Contracts.Telemetry;
 using BlackSharp.HardwareMonitoring.DataAccess.Sqlite;
 using BlackSharp.HardwareMonitoring.Service.History;
+using BlackSharp.HardwareMonitoring.Tests;
 using Microsoft.Data.Sqlite;
 
 namespace BlackSharp.HardwareMonitoring.Service.Tests.History
@@ -91,7 +92,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
 
                 Assert.AreEqual(42.5, readings[0].Value);
 
-                using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly");
+                using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
                 connection.Open();
 
                 using var command = connection.CreateCommand();
@@ -105,7 +106,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
             }
             finally
             {
-                SqliteConnection.ClearAllPools();
+                SqliteHistoryTestPool.Clear(databasePath);
 
                 Directory.Delete(directory, true);
             }
@@ -118,6 +119,8 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
         public async Task StorageFailureIsReportedAndCanRecoverWithACorrectedPath()
         {
             // Arrange
+            const string correctedDatabaseName = "history.db";
+
             var directory = Path.Combine(Path.GetTempPath(), "BlackSharp-Recorder-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
 
@@ -130,6 +133,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
                     Enabled            = true,
                     SQLiteDatabasePath = Path.Combine("file-not-directory", "history.db"),
                 };
+
                 var logPath  = Path.Combine(directory, "storage.log");
                 var factory  = new SqliteSensorHistoryRepositoryFactory();
                 var logger   = new Logger(logPath, LogLevel.Error);
@@ -161,7 +165,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
                     await recorder.StopAsync();
                 }
 
-                options.SQLiteDatabasePath = "history.db";
+                options.SQLiteDatabasePath = correctedDatabaseName;
                 using var corrected = new SensorHistoryRecorder(options, TimeSpan.FromSeconds(1), factory, directory, logger);
                 corrected.Record(snapshot);
                 await corrected.StopAsync();
@@ -175,7 +179,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
             }
             finally
             {
-                SqliteConnection.ClearAllPools();
+                SqliteHistoryTestPool.Clear(Path.Combine(directory, correctedDatabaseName));
 
                 Directory.Delete(directory, true);
             }
@@ -188,7 +192,9 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
         public async Task RecordingIntervalFollowsServiceOrCustomSetting()
         {
             // Arrange
-            var directory = Path.Combine(Path.GetTempPath(), "BlackSharp-Recorder-" + Guid.NewGuid().ToString("N"));
+            var directory    = Path.Combine(Path.GetTempPath(), "BlackSharp-Recorder-" + Guid.NewGuid().ToString("N"));
+            var databasePath = Path.Combine(directory, SqliteSensorHistoryRepositoryFactory.DefaultDatabaseFileName);
+
             Directory.CreateDirectory(directory);
 
             var options = new SensorHistoryRecordingOptions
@@ -255,7 +261,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.History
             }
             finally
             {
-                SqliteConnection.ClearAllPools();
+                SqliteHistoryTestPool.Clear(databasePath);
 
                 Directory.Delete(directory, true);
             }

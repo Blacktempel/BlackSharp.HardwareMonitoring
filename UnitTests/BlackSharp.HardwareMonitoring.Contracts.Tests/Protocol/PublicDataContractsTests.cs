@@ -56,6 +56,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Tests.Protocol
         /// Verifies command-result factories, cloning, and culture application edge cases.
         /// </summary>
         [TestMethod]
+        [DoNotParallelize] // Changes the process-wide default cultures.
         public void ContractHelpersPreserveValuesAndValidateArguments()
         {
             // Arrange

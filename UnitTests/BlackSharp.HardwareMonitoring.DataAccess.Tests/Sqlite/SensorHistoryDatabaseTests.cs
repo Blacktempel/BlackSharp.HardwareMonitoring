@@ -119,7 +119,7 @@ namespace BlackSharp.HardwareMonitoring.DataAccess.Tests.Sqlite
                     Array.Empty<SensorHistorySeries>(),
                     CancellationToken.None);
 
-                using (var connection = new SqliteConnection($"Data Source={path}"))
+                using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
                 {
                     connection.Open();
 
@@ -133,8 +133,6 @@ namespace BlackSharp.HardwareMonitoring.DataAccess.Tests.Sqlite
             }
             finally
             {
-                SqliteConnection.ClearAllPools();
-
                 Directory.Delete(directory, true);
             }
         }

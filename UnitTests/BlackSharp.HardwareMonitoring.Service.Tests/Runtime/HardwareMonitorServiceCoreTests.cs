@@ -45,8 +45,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
             Assert.AreEqual(HardwareMonitoringCulture.DefaultName, HardwareMonitoringCulture.Normalize(null)                    );
             Assert.AreEqual(HardwareMonitoringCulture.DefaultName, HardwareMonitoringCulture.Normalize("invalid culture name !"));
             Assert.AreEqual("en-US"                              , HardwareMonitoringCulture.Normalize("en-us")                 );
-
-            HardwareMonitoringCulture.SetCurrent("en-US");
         }
 
         /// <summary>
