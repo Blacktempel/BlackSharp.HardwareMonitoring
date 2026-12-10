@@ -44,27 +44,30 @@ namespace BlackSharp.HardwareMonitoring.Client.Transport
             HardwareMonitorConnectionOptions connectionOptions,
             IHardwareMonitorLocalServiceManager localServiceManager,
             HardwareMonitorSubscriptionOptions subscriptionOptions)
-            : this(connectionOptions, localServiceManager, subscriptionOptions, s_protocolRequestTimeout)
+            : this(connectionOptions, localServiceManager, subscriptionOptions, s_snapshotClock)
         {
         }
 
         /// <summary>
-        /// Initializes a client with a minimum timeout for snapshot delivery.
+        /// Initializes a client with a clock for measuring snapshot age.
         /// </summary>
         /// <param name="connectionOptions">The service endpoint and authentication options.</param>
         /// <param name="localServiceManager">The optional local service manager.</param>
         /// <param name="subscriptionOptions">The initial snapshot delivery options.</param>
-        /// <param name="minimumSnapshotTimeout">The shortest allowed snapshot timeout.</param>
+        /// <param name="snapshotClock">The clock for measuring snapshot age.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown when <paramref name="connectionOptions"/> or <paramref name="snapshotClock"/> is <see langword="null"/>.
+        /// </exception>
         internal TcpHardwareMonitorClient(
             HardwareMonitorConnectionOptions connectionOptions,
             IHardwareMonitorLocalServiceManager localServiceManager,
             HardwareMonitorSubscriptionOptions subscriptionOptions,
-            TimeSpan minimumSnapshotTimeout)
+            SnapshotClock snapshotClock)
         {
-            _connectionOptions      = connectionOptions?.Clone() ?? throw new ArgumentNullException(nameof(connectionOptions));
-            _localServiceManager    = localServiceManager;
-            _subscriptionOptions    = subscriptionOptions ?? new HardwareMonitorSubscriptionOptions();
-            _minimumSnapshotTimeout = minimumSnapshotTimeout;
+            _connectionOptions   = connectionOptions?.Clone() ?? throw new ArgumentNullException(nameof(connectionOptions));
+            _localServiceManager = localServiceManager;
+            _subscriptionOptions = subscriptionOptions ?? new HardwareMonitorSubscriptionOptions();
+            _snapshotClock       = snapshotClock ?? throw new ArgumentNullException(nameof(snapshotClock));
 
             HardwareOptions      = HardwareMonitorHardwareOptions.CloneOrDefault(_subscriptionOptions.HardwareOptions);
             IncludeHiddenSensors = _subscriptionOptions.IncludeHiddenSensors;
@@ -80,6 +83,11 @@ namespace BlackSharp.HardwareMonitoring.Client.Transport
         /// Defines the maximum duration allowed for protocol request timeout.
         /// </summary>
         private static readonly TimeSpan s_protocolRequestTimeout = TimeSpan.FromMinutes(2);
+
+        /// <summary>
+        /// Supplies timestamps for snapshots received by the client.
+        /// </summary>
+        private static readonly SnapshotClock s_snapshotClock = new();
 
         /// <summary>
         /// Allows three delivery or polling intervals between hardware snapshots.
@@ -113,9 +121,9 @@ namespace BlackSharp.HardwareMonitoring.Client.Transport
         private readonly object                                  _connectionStateLock = new();
 
         /// <summary>
-        /// Holds the shortest permitted snapshot delivery timeout.
+        /// Supplies the clock readings used to measure snapshot age.
         /// </summary>
-        private readonly TimeSpan                                _minimumSnapshotTimeout;
+        private readonly SnapshotClock                           _snapshotClock;
 
         /// <summary>
         /// Captures connection and request timing measurements.
@@ -165,9 +173,9 @@ namespace BlackSharp.HardwareMonitoring.Client.Transport
         private volatile bool                                      _disposed;
 
         /// <summary>
-        /// Records the timestamp of the most recently received snapshot.
+        /// Records the clock reading for the most recently received snapshot.
         /// </summary>
-        private long                                               _lastSnapshotTimestamp;
+        private TimeSpan                                           _lastSnapshotTimestamp;
 
         /// <summary>
         /// Completes callers waiting for the active stream's next hardware snapshot.
@@ -1153,7 +1161,7 @@ namespace BlackSharp.HardwareMonitoring.Client.Transport
                             {
                                 ++_snapshotUpdateSequence;
 
-                                _lastSnapshotTimestamp = Stopwatch.GetTimestamp();
+                                _lastSnapshotTimestamp = _snapshotClock.Elapsed;
 
                                 _nextSnapshotUpdateCompletion?.TrySetResult(_currentSnapshot);
                                 _nextSnapshotUpdateCompletion = null;
@@ -1208,9 +1216,9 @@ namespace BlackSharp.HardwareMonitoring.Client.Transport
                 if (_currentSnapshot.SnapshotRevision > 0
                  && (!previousSequence.HasValue || _snapshotUpdateSequence > previousSequence.Value))
                 {
-                    var elapsed = FrameworkCompatibility.GetElapsedTime(_lastSnapshotTimestamp);
+                    var elapsed = _snapshotClock.Elapsed - _lastSnapshotTimestamp;
 
-                    if (elapsed < _minimumSnapshotTimeout || elapsed < GetSnapshotTimeout())
+                    if (elapsed < GetSnapshotTimeout())
                     {
                         return _currentSnapshot;
                     }
@@ -1265,7 +1273,7 @@ namespace BlackSharp.HardwareMonitoring.Client.Transport
 
             interval = Math.Min(interval, HardwareMonitorProtocolDefaults.MaximumDeliveryInterval.Ticks);
 
-            return TimeSpan.FromTicks(Math.Max(_minimumSnapshotTimeout.Ticks, interval * SnapshotTimeoutIntervals));
+            return TimeSpan.FromTicks(Math.Max(s_protocolRequestTimeout.Ticks, interval * SnapshotTimeoutIntervals));
         }
 
         /// <summary>
@@ -1311,7 +1319,7 @@ namespace BlackSharp.HardwareMonitoring.Client.Transport
                 _subscribed                        = false;
                 _readerTask                        = null;
                 _currentSnapshot                   = HardwareMonitorSnapshot.Empty;
-                _lastSnapshotTimestamp             = 0;
+                _lastSnapshotTimestamp             = TimeSpan.Zero;
                 _snapshotUpdateSequence            = 0;
 
                 Volatile.Write(ref _activeSensorWarningRuleIDs, Array.Empty<string>());

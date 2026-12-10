@@ -168,7 +168,8 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.Transport
         }
 
         /// <summary>
-        /// Verifies that a ping does not extend a stalled snapshot subscription.
+        /// Verifies that a stale snapshot disconnects the client despite a successful ping.
+        /// Verifies that the next connection accepts a new snapshot baseline.
         /// </summary>
         [TestMethod]
         public async Task SilentSnapshotStreamTimesOutAndReconnectUsesNewBaseline()
@@ -180,10 +181,11 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.Transport
 
             using var stopAccept = timeout.Token.Register(listener.Stop);
 
-            var interval         = TimeSpan.FromMilliseconds(40);
+            var interval         = HardwareMonitorProtocolDefaults.MinimumServiceUpdateInterval;
             var lastSnapshotDate = new DateTime(2026, 12, 2, 14, 0, 0, DateTimeKind.Utc);
             var newSnapshotDate  = lastSnapshotDate.AddMinutes(1);
             var finishServer     = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var clock            = new ManualSnapshotClock();
 
             var serverTask = RunSnapshotRecoveryServerAsync(
                 listener, interval, lastSnapshotDate, newSnapshotDate, finishServer.Task, timeout.Token);
@@ -198,14 +200,19 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.Transport
                     },
                     null,
                     new HardwareMonitorSubscriptionOptions { UpdateInterval = interval },
-                    TimeSpan.FromMilliseconds(750));
+                    clock);
 
                 // Act
                 var previous = await client.DiscoverHardwareAsync(timeout.Token);
-                var ping     = await client.MeasureRoundTripDurationAsync(timeout.Token);
-                await Task.Delay(TimeSpan.FromSeconds(1), timeout.Token);
 
-                var failure = await Assert.ThrowsExactlyAsync<TimeoutException>(() => client.RefreshHardwareAsync(timeout.Token));
+                // Advance the snapshot clock past the freshness deadline.
+                clock.Advance(TimeSpan.FromMinutes(3));
+
+                var ping = await client.MeasureRoundTripDurationAsync(timeout.Token);
+
+                var failure = await Assert.ThrowsExactlyAsync<TimeoutException>(
+                    () => client.RefreshHardwareAsync(timeout.Token));
+
                 var detached = client.CurrentSnapshot;
                 var restored = await client.DiscoverHardwareAsync(timeout.Token);
 
