@@ -92,6 +92,9 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Packages
         /// <returns>A prepared update package that can be applied transactionally.</returns>
         /// <exception cref="ArgumentException">Thrown when <paramref name="packagePath"/> is invalid.</exception>
         /// <exception cref="FileNotFoundException">Thrown when the package does not exist.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The target is not an installation directory, a preserved name is invalid, or the package conflicts with a preserved name.
+        /// </exception>
         public async Task<PreparedUpdatePackage> PreparePackageAsync(
             string packagePath,
             UpdatePackageOptions options,

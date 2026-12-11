@@ -198,6 +198,67 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
         }
 
         /// <summary>
+        /// Verifies that a canceled remote update operation persists a terminal state.
+        /// Verifies that a later request starts a new job.
+        /// </summary>
+        /// <param name="cancelLaunch">Whether to cancel the launch or the update check.</param>
+        /// <returns>A task that completes when the canceled job and retry have been verified.</returns>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task RemoteUpdateCoordinatorAllowsRetryAfterCancellation(bool cancelLaunch)
+        {
+            // Arrange
+            var directory  = Path.Combine(Path.GetTempPath(), "remote-update-coordinator-tests", Guid.NewGuid().ToString("N"));
+            var statusPath = Path.Combine(directory, "status.json");
+            var request    = new RemoteUpdateRequest { ClientRequestID = "canceled-request" };
+
+            using var cancellation = new CancellationTokenSource();
+
+            var launcher = new ConfigurableUpdateLauncher
+            {
+                CheckCancellation  = cancelLaunch ? null : cancellation,
+                CheckResult        = new RemoteUpdateStatus { State = RemoteUpdateJobState.UpdateAvailable },
+                LaunchCancellation = cancelLaunch ? cancellation : null,
+            };
+
+            var coordinator = new RemoteUpdateCoordinator(launcher, statusPath);
+
+            try
+            {
+                // Act
+                var error = await Assert.ThrowsExactlyAsync<OperationCanceledException>(() =>
+                    cancelLaunch
+                        ? coordinator.StartOrGetCurrentAsync(request, cancellation.Token)
+                        : coordinator.CheckAsync(request, cancellation.Token));
+
+                var restored = new RemoteUpdateCoordinator(launcher, statusPath);
+                var canceled = restored.CurrentStatus;
+                launcher.CheckCancellation  = null;
+                launcher.LaunchCancellation = null;
+
+                var retry = await restored.StartOrGetCurrentAsync(null, CancellationToken.None);
+
+                // Assert
+                Assert.AreEqual(cancellation.Token, error.CancellationToken);
+                Assert.AreEqual(RemoteUpdateJobState.Canceled, canceled.State);
+                Assert.AreEqual(request.ClientRequestID, canceled.ClientRequestID);
+
+                Assert.IsFalse(canceled.CanCancel);
+
+                Assert.AreEqual(RemoteUpdateJobState.WaitingForUser, retry.State);
+                Assert.AreNotEqual(canceled.JobID, retry.JobID);
+            }
+            finally
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, true);
+                }
+            }
+        }
+
+        /// <summary>
         /// Verifies cancellation during backend discovery.
         /// </summary>
         [TestMethod]
@@ -347,9 +408,19 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
 
             public bool CancelResult { get; set; } = true;
 
+            /// <summary>
+            /// Gets or sets the source canceled when the launcher checks for updates.
+            /// </summary>
+            public CancellationTokenSource CheckCancellation { get; set; }
+
             public Exception CheckException { get; set; }
 
             public RemoteUpdateStatus CheckResult { get; set; } = new();
+
+            /// <summary>
+            /// Gets or sets the source canceled when the launcher receives a launch request.
+            /// </summary>
+            public CancellationTokenSource LaunchCancellation { get; set; }
 
             public Exception LaunchException { get; set; }
 
@@ -368,6 +439,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
 
             public Task<RemoteUpdateStatus> CheckAsync(RemoteUpdateRequest request, CancellationToken cancellationToken)
             {
+                CheckCancellation?.Cancel();
                 cancellationToken.ThrowIfCancellationRequested();
 
                 if (CheckException != null)
@@ -380,6 +452,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
 
             public Task LaunchAsync(RemoteUpdateRequest request, string jobID, CancellationToken cancellationToken)
             {
+                LaunchCancellation?.Cancel();
                 cancellationToken.ThrowIfCancellationRequested();
                 LastLaunchRequest = request;
 

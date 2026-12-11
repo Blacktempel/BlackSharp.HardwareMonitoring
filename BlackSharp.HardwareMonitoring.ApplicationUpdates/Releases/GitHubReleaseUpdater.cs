@@ -69,7 +69,7 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Releases
                 .ConfigureAwait(false);
 
             var  asset           = release.SelectPackageAsset(_productToken);
-            bool updateAvailable = release.Version > currentVersion && asset != null;
+            bool updateAvailable = CompareVersions(release.Version, currentVersion) > 0 && asset != null;
 
             return new UpdateCheckResult(updateAvailable, currentVersion, release.Version, release.ReleaseNotes, asset);
         }
@@ -90,8 +90,8 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Releases
         /// <param name="downloadDirectory">The download directory used by the operation.</param>
         /// <param name="progress">The progress used by the operation.</param>
         /// <param name="cancellationToken">A token that signals when the operation should be canceled.</param>
-        /// <param name="allowCurrentVersion">The allow current version used by the operation.</param>
-        /// <returns>The value produced by download latest package async.</returns>
+        /// <param name="allowCurrentVersion">Whether to download a package that matches the installed version.</param>
+        /// <returns>The downloaded package, or <see langword="null"/> when the release version is not eligible.</returns>
         /// <exception cref="InvalidOperationException">
         /// Thrown when the object is not in a state that permits this operation.
         /// </exception>
@@ -110,7 +110,9 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Releases
                 .GetLatestReleaseAsync(cancellationToken)
                 .ConfigureAwait(false);
 
-            if (!allowCurrentVersion && release.Version <= currentVersion)
+            var versionComparison = CompareVersions(release.Version, currentVersion);
+
+            if (versionComparison < 0 || (versionComparison == 0 && !allowCurrentVersion))
             {
                 return null;
             }
@@ -120,7 +122,7 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Releases
             if (asset == null)
             {
                 throw new InvalidOperationException(
-                    $"Release '{release.TagName}' does not contain a downloadable ZIP asset.");
+                    $"Release '{release.TagName}' does not contain a downloadable update package.");
             }
 
             Directory.CreateDirectory(downloadDirectory);
@@ -142,6 +144,31 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Releases
                 .ConfigureAwait(false);
 
             return new DownloadedUpdatePackage(destinationPath, checksumPath, release, asset);
+        }
+
+        #endregion
+
+        #region Private
+
+        /// <summary>
+        /// Compares versions with omitted build and revision numbers treated as zero.
+        /// </summary>
+        /// <param name="releaseVersion">The release version.</param>
+        /// <param name="installedVersion">The installed version.</param>
+        /// <returns>A negative, zero, or positive value according to the order of the versions.</returns>
+        private static int CompareVersions(Version releaseVersion, Version installedVersion)
+        {
+            return NormalizeVersion(releaseVersion).CompareTo(NormalizeVersion(installedVersion));
+        }
+
+        /// <summary>
+        /// Fills omitted build and revision numbers with zero.
+        /// </summary>
+        /// <param name="version">The input version.</param>
+        /// <returns>The version with all four components set.</returns>
+        private static Version NormalizeVersion(Version version)
+        {
+            return new Version(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision));
         }
 
         #endregion

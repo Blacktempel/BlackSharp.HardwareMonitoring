@@ -19,16 +19,22 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Packages
         /// <param name="packageRoot">The extracted package root.</param>
         /// <param name="stagingDirectory">The staging directory owned by this instance.</param>
         /// <param name="options">The package options.</param>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown when a preserved directory name is invalid or conflicts with a staged entry.
+        /// </exception>
         internal PreparedUpdatePackage(
             string packagePath,
             string packageRoot,
             string stagingDirectory,
             UpdatePackageOptions options)
         {
-            _packagePath = packagePath;
-            _packageRoot = packageRoot;
-            _options = options;
-            _stagingDirectory = stagingDirectory;
+            _packagePath             = packagePath;
+            _packageRoot             = packageRoot;
+            _options                 = options;
+            _stagingDirectory        = stagingDirectory;
+            _preservedDirectoryNames = options.PreservedDirectoryNames.ToArray();
+
+            ValidatePreservedDirectories();
 
             var targetPath = Path.GetFullPath(options.TargetDirectory);
 
@@ -62,6 +68,11 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Packages
         /// Stores the package root state associated with this instance.
         /// </summary>
         private readonly string _packageRoot;
+
+        /// <summary>
+        /// Contains the reserved directory names used by this transaction.
+        /// </summary>
+        private readonly string[] _preservedDirectoryNames;
 
         /// <summary>
         /// Stores the staging directory state associated with this instance.
@@ -105,17 +116,7 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Packages
 
             var targetPath = Path.GetFullPath(_options.TargetDirectory);
 
-            // Reject every preserved name that is unsafe or already occupied by the incoming package.
-            foreach (var directoryName in _options.PreservedDirectoryNames)
-            {
-                if (string.IsNullOrWhiteSpace(directoryName)
-                 || directoryName is "." or ".."
-                 || Path.GetFileName(directoryName) != directoryName
-                 || Directory.Exists(Path.Combine(_packageRoot, directoryName)))
-                {
-                    throw new InvalidOperationException("The update package conflicts with a preserved data directory.");
-                }
-            }
+            ValidatePreservedDirectories();
 
             progress?.Report(
                 UpdateProgress.Indeterminate(UpdateProgressKind.Replacing, "Replacing application files..."));
@@ -131,7 +132,7 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Packages
                     true);
 
                 // Move each retained data directory from the backup into the new installation.
-                foreach (var directoryName in _options.PreservedDirectoryNames)
+                foreach (var directoryName in _preservedDirectoryNames)
                 {
                     var backupDirectory = Path.Combine(_backupPath, directoryName);
 
@@ -254,7 +255,7 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Packages
             var targetPath = Path.GetFullPath(_options.TargetDirectory);
 
             // Move each retained data directory back before discarding the failed installation.
-            foreach (var directoryName in _options.PreservedDirectoryNames)
+            foreach (var directoryName in _preservedDirectoryNames)
             {
                 var currentDirectory = Path.Combine(targetPath, directoryName);
                 var backupDirectory  = Path.Combine(_backupPath, directoryName);
@@ -320,6 +321,33 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Packages
             }
             catch
             {
+            }
+        }
+
+        /// <summary>
+        /// Validates reserved directory names against the staged package.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// Thrown when a reserved name is invalid or matches a staged file or directory.
+        /// </exception>
+        private void ValidatePreservedDirectories()
+        {
+            // Check each reserved name for validity and collisions in the staged package.
+            foreach (var directoryName in _preservedDirectoryNames)
+            {
+                if (string.IsNullOrWhiteSpace(directoryName)
+                 || directoryName is "." or ".."
+                 || Path.GetFileName(directoryName) != directoryName)
+                {
+                    throw new InvalidOperationException("The update specifies an invalid preserved data directory.");
+                }
+
+                var reservedPath = Path.Combine(_packageRoot, directoryName);
+
+                if (Directory.Exists(reservedPath) || File.Exists(reservedPath))
+                {
+                    throw new InvalidOperationException("The update package conflicts with a preserved data directory.");
+                }
             }
         }
 

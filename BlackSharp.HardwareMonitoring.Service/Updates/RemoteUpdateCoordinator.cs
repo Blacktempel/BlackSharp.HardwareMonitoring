@@ -142,11 +142,12 @@ namespace BlackSharp.HardwareMonitoring.Service.Updates
         }
 
         /// <summary>
-        /// Processes check async for the remote update coordinator component.
+        /// Checks for a remote update or returns the active job.
         /// </summary>
         /// <param name="request">The request used by the operation.</param>
         /// <param name="cancellationToken">A token that signals when the operation should be canceled.</param>
-        /// <returns>The value produced by check async.</returns>
+        /// <returns>The remote update status.</returns>
+        /// <exception cref="OperationCanceledException">Thrown when the update check is canceled.</exception>
         public async Task<RemoteUpdateStatus> CheckAsync(
             RemoteUpdateRequest request,
             CancellationToken cancellationToken)
@@ -168,11 +169,21 @@ namespace BlackSharp.HardwareMonitoring.Service.Updates
 
                 var jobID = Guid.NewGuid().ToString("D");
 
-                SetStatus(CreateStatus(request, jobID, RemoteUpdateJobState.Checking, "Checking for an update."));
+                var checkingStatus = CreateStatus(request, jobID, RemoteUpdateJobState.Checking, "Checking for an update.");
+                SetStatus(checkingStatus);
 
-                var checkedStatus = await _launcher
-                    .CheckAsync(request, cancellationToken)
-                    .ConfigureAwait(false);
+                RemoteUpdateStatus checkedStatus;
+
+                try
+                {
+                    checkedStatus = await _launcher.CheckAsync(request, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    SetStatus(CopyStatus(checkingStatus, RemoteUpdateJobState.Canceled, "The update check was canceled.", false));
+
+                    throw;
+                }
 
                 // Launcher results do not own the coordinator identity, so attach the stable job ID before publishing.
                 SetStatus(CopyWithJobIdentity(checkedStatus, jobID, request));
@@ -190,11 +201,12 @@ namespace BlackSharp.HardwareMonitoring.Service.Updates
         }
 
         /// <summary>
-        /// Starts or get current async.
+        /// Starts an available remote update or returns the active job.
         /// </summary>
         /// <param name="request">The request used by the operation.</param>
         /// <param name="cancellationToken">A token that signals when the operation should be canceled.</param>
-        /// <returns>The value produced by start or get current async.</returns>
+        /// <returns>The remote update status.</returns>
+        /// <exception cref="OperationCanceledException">Thrown when the update request is canceled.</exception>
         public async Task<RemoteUpdateStatus> StartOrGetCurrentAsync(
             RemoteUpdateRequest request,
             CancellationToken cancellationToken)
@@ -243,17 +255,27 @@ namespace BlackSharp.HardwareMonitoring.Service.Updates
                 };
 
                 SetStatus(launchStatus);
-                await _launcher
-                    .LaunchAsync(
-                        new RemoteUpdateRequest
-                        {
-                            ClientRequestID               = request.ClientRequestID,
-                            Repair                       = request.Repair,
-                            UserCancellationTimeoutSeconds = timeout,
-                        },
-                        jobID,
-                        cancellationToken)
-                    .ConfigureAwait(false);
+
+                try
+                {
+                    await _launcher
+                        .LaunchAsync(
+                            new RemoteUpdateRequest
+                            {
+                                ClientRequestID                = request.ClientRequestID,
+                                Repair                         = request.Repair,
+                                UserCancellationTimeoutSeconds = timeout,
+                            },
+                            jobID,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    SetStatus(CopyStatus(launchStatus, RemoteUpdateJobState.Canceled, "The updater launch was canceled.", false));
+
+                    throw;
+                }
 
                 return launchStatus;
             }
@@ -355,17 +377,19 @@ namespace BlackSharp.HardwareMonitoring.Service.Updates
         }
 
         /// <summary>
-        /// Loads status.
+        /// Reads the remote update status.
         /// </summary>
-        /// <param name="statusFilePath">The status file path used by the operation.</param>
-        /// <returns>The value produced by load status.</returns>
+        /// <param name="statusFilePath">The remote update status file.</param>
+        /// <returns>The stored status, or <see langword="null"/> if it cannot be read.</returns>
         private static RemoteUpdateStatus LoadStatus(string statusFilePath)
         {
             try
             {
-                return File.Exists(statusFilePath)
-                    ? JsonSerializer.Deserialize<RemoteUpdateStatus>(File.ReadAllText(statusFilePath), s_jsonOptions)
-                    : null;
+                // Allow the status writer to replace the file that this stream holds open.
+                using var stream = new FileStream(statusFilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+
+                return JsonSerializer.Deserialize<RemoteUpdateStatus>(reader.ReadToEnd(), s_jsonOptions);
             }
             catch
             {
@@ -431,13 +455,14 @@ namespace BlackSharp.HardwareMonitoring.Service.Updates
         /// </summary>
         private void RefreshStatusFromDisk()
         {
-            var persistedStatus = LoadStatus(_statusFilePath);
             var currentStatus   = Volatile.Read(ref _status);
+            var persistedStatus = LoadStatus(_statusFilePath);
 
             if (persistedStatus != null
              && persistedStatus.UpdatedAt >= currentStatus.UpdatedAt)
             {
-                Volatile.Write(ref _status, persistedStatus);
+                // Publish the disk snapshot if the captured in-memory status is still current.
+                Interlocked.CompareExchange(ref _status, persistedStatus, currentStatus);
             }
         }
 

@@ -173,42 +173,54 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Tests.PackageHandling
         }
 
         /// <summary>
-        /// Verifies that an update package cannot overwrite the reserved user data directory.
+        /// Verifies that preparation rejects a package entry that uses a reserved directory name.
         /// </summary>
+        /// <param name="entryPath">The path of the archive entry that conflicts with the reserved name.</param>
+        /// <returns>A task that completes when the package rejection is verified.</returns>
         [TestMethod]
-        public async Task PreparePackageAsync_RejectsPreservedDirectoryCollision()
+        [DataRow("HardwareMonitor")]
+        [DataRow("HardwareMonitor/settings.json")]
+        public async Task PreparePackageAsync_RejectsPreservedDirectoryCollision(string entryPath)
         {
             // Arrange
             var directory       = CreateTestDirectory();
             var targetDirectory = Path.Combine(directory, "target");
+            var dataDirectory   = Path.Combine(targetDirectory, "HardwareMonitor");
+            var applicationPath = Path.Combine(targetDirectory, "TestApplication.dll");
+            var settingsPath    = Path.Combine(dataDirectory, "settings.json");
             var packagePath     = Path.Combine(directory, "package.zip");
 
             try
             {
-                Directory.CreateDirectory(targetDirectory);
+                Directory.CreateDirectory(dataDirectory);
 
-                File.WriteAllText(Path.Combine(targetDirectory, "TestApplication.dll"), "old");
+                File.WriteAllText(applicationPath, "old");
+                File.WriteAllText(settingsPath, "user data");
 
                 CreatePackage(
                     packagePath,
                     new PackageEntry("TestApplication.dll", "new"),
-                    new PackageEntry("HardwareMonitor/settings.json", "package data"));
+                    new PackageEntry(entryPath, "package data"));
 
                 var applier = new UpdatePackageApplier();
 
-                using var preparedPackage = await applier.PreparePackageAsync(
+                // Act
+                var failure = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => applier.PreparePackageAsync(
                     packagePath,
                     new UpdatePackageOptions
                     {
-                        PreservedDirectoryNames  = new[] { "HardwareMonitor" },
-                        RequiredApplicationFiles = new[] { "TestApplication.dll" },
+                        PreservedDirectoryNames  = ["HardwareMonitor"],
+                        RequiredApplicationFiles = ["TestApplication.dll"],
                         TargetDirectory          = targetDirectory,
-                    });
+                    }));
 
-                // Act and assert
-                Assert.ThrowsExactly<InvalidOperationException>(() => preparedPackage.Apply());
+                // Assert
+                StringAssert.Contains(failure.Message, "conflicts with a preserved data directory");
 
-                Assert.AreEqual("old", File.ReadAllText(Path.Combine(targetDirectory, "TestApplication.dll")));
+                Assert.AreEqual("old", File.ReadAllText(applicationPath));
+                Assert.AreEqual("user data", File.ReadAllText(settingsPath));
+
+                Assert.IsEmpty(Directory.GetDirectories(directory, "target.backup-*"));
             }
             finally
             {

@@ -251,15 +251,23 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Tests.Releases
             {
                 // Act
                 var update         = await updater.CheckForUpdateAsync(new Version(1, 0));
-                var noUpdate       = await updater.CheckForUpdateAsync(new Version(2, 0, 0));
+                var noUpdate       = await updater.CheckForUpdateAsync(new Version(2, 0, 0, 0));
                 var missingVersion = await updater.CheckForUpdateAsync(null);
+
                 var download = await updater.DownloadLatestPackageAsync(
                     new Version(1, 0),
                     directory,
                     new ProgressRecorder());
-                var skipped = await updater.DownloadLatestPackageAsync(new Version(2, 0, 0), directory);
+
+                var skipped = await updater.DownloadLatestPackageAsync(new Version(2, 0, 0, 0), directory);
+
                 var allowed = await updater.DownloadLatestPackageAsync(
-                    new Version(2, 0, 0),
+                    new Version(2, 0, 0, 0),
+                    directory,
+                    allowCurrentVersion: true);
+
+                var older = await updater.DownloadLatestPackageAsync(
+                    new Version(2, 0, 0, 1),
                     directory,
                     allowCurrentVersion: true);
 
@@ -275,6 +283,8 @@ namespace BlackSharp.HardwareMonitoring.ApplicationUpdates.Tests.Releases
                 Assert.IsNull(skipped);
 
                 Assert.IsNotNull(allowed);
+
+                Assert.IsNull(older);
 
                 CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }   , File.ReadAllBytes(download.FilePath)        );
                 CollectionAssert.AreEqual(new byte[] { 4, 5, 6, 7 }, File.ReadAllBytes(download.ChecksumFilePath));
