@@ -5,6 +5,7 @@ using BlackSharp.Driver.Logging;
 using BlackSharp.Driver.Services.Linux;
 using BlackSharp.Hardware.Abstractions.Logging;
 using BlackSharp.Hardware.Localization;
+using BlackSharp.Hardware.Reporting;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Factories;
 using BlackSharp.HardwareMonitoring.Contracts.Configuration;
@@ -287,7 +288,9 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
             Assert.AreEqual(HardwareMonitorReportKind.Standard, report.ReportKind  );
             Assert.AreEqual(HardwareMonitorReportKind.Extended, extended.ReportKind);
 
-            CollectionAssert.AreEqual(new[] { false, true }, host.IncludeSMBIOSRequests);
+            CollectionAssert.AreEqual(new[] { false, true }, host.ReportOptions.Select(options => options.IncludeSMBIOSData).ToArray());
+
+            Assert.IsTrue(host.ReportOptions.All(options => options.IncludeSMBusDiagnostics && !options.IncludeComputerName && !options.IncludeUserName));
 
             Assert.AreSame(backend.CurrentSnapshot, extended.Snapshot);
 
@@ -459,9 +462,9 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
             internal int LinuxInstallationAttempts { get; private set; }
 
             /// <summary>
-            /// Gets the raw SMBIOS option requested for each report.
+            /// Gets the options requested for each report.
             /// </summary>
-            internal List<bool> IncludeSMBIOSRequests { get; } = new();
+            internal List<HardwareReportOptions> ReportOptions { get; } = new();
 
             #endregion
 
@@ -478,16 +481,23 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
             /// <inheritdoc/>
             public Task<string> ReadMonitorReportAsync(
                 HardwareMonitorEngine monitor,
-                bool includeSMBIOSData,
+                HardwareReportOptions options,
                 bool refresh,
                 CancellationToken cancellationToken)
             {
-                IncludeSMBIOSRequests.Add(includeSMBIOSData);
+                ReportOptions.Add(options);
 
-                // Format the engine report with no raw firmware data.
+                // Render a report with only the diagnostics available to the empty monitor.
+                var reportOptions = new HardwareReportOptions
+                {
+                    IncludeSMBusDiagnostics = options.IncludeSMBusDiagnostics,
+                    IncludeComputerName     = options.IncludeComputerName,
+                    IncludeUserName         = options.IncludeUserName,
+                };
+
                 return refresh
-                     ? monitor.RefreshAndGetReportAsync(false, cancellationToken)
-                     : monitor.GetReportAsync(false, cancellationToken);
+                     ? monitor.RefreshAndGetReportAsync(reportOptions, cancellationToken)
+                     : monitor.GetReportAsync          (reportOptions, cancellationToken);
             }
 
             #endregion

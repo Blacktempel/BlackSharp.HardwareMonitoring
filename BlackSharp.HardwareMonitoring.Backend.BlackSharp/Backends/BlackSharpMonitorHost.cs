@@ -1,6 +1,7 @@
 ﻿// SPDX-License-Identifier: MPL-2.0
 
 using BlackSharp.Driver.Services.Linux;
+using BlackSharp.Hardware.Reporting;
 using HardwareMonitorEngine = BlackSharp.Hardware.HardwareMonitor;
 
 namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
@@ -21,13 +22,13 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
         /// <inheritdoc/>
         public Task<string> ReadMonitorReportAsync(
             HardwareMonitorEngine monitor,
-            bool includeSMBIOSData,
+            HardwareReportOptions options,
             bool refresh,
             CancellationToken cancellationToken)
         {
             return refresh
-                 ? monitor.RefreshAndGetReportAsync(includeSMBIOSData, cancellationToken)
-                 : monitor.GetReportAsync          (includeSMBIOSData, cancellationToken);
+                 ? monitor.RefreshAndGetReportAsync(options, cancellationToken)
+                 : monitor.GetReportAsync          (options, cancellationToken);
         }
 
         #endregion

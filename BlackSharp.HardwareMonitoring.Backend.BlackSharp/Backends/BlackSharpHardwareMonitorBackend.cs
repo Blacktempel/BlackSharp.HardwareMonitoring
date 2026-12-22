@@ -12,6 +12,7 @@ using BlackSharp.Hardware.Abstractions.Logging;
 using BlackSharp.Hardware.ACPI.Reader;
 using BlackSharp.Hardware.Constants;
 using BlackSharp.Hardware.Localization;
+using BlackSharp.Hardware.Reporting;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Factories;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Mapping;
 using BlackSharp.HardwareMonitoring.Contracts.Configuration;
@@ -441,9 +442,15 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
                     _timingDiagnostics.LastMonitorRefreshDurationMilliseconds = null;
                 }
 
+                var reportOptions = new HardwareReportOptions
+                {
+                    IncludeSMBIOSData        = reportKind == HardwareMonitorReportKind.Extended,
+                    IncludeSMBusDiagnostics = true,
+                };
+
                 var reportText = await _host.ReadMonitorReportAsync(
                     _monitor,
-                    reportKind == HardwareMonitorReportKind.Extended,
+                    reportOptions,
                     refresh,
                     cancellationToken).ConfigureAwait(false);
 
