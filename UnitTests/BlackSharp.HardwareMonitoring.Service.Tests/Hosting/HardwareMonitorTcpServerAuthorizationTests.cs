@@ -1,5 +1,6 @@
 ﻿// SPDX-License-Identifier: MPL-2.0
 
+using BlackSharp.Core.Interop.Linux.Native;
 using BlackSharp.Core.Logging;
 using BlackSharp.HardwareMonitoring.Client.Services;
 using BlackSharp.HardwareMonitoring.Client.Transport;
@@ -1187,7 +1188,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
         [TestMethod]
         public async Task TypedClientQueriesRecordedHistoryAndShutsDownWithoutRestarting()
         {
-            if (PlatformOperatingSystem.IsLinux() && GetEffectiveUserID() != 0)
+            if (PlatformOperatingSystem.IsLinux() && LibC.geteuid() != 0)
             {
                 Assert.Inconclusive("The Linux client requires an elevated service process.");
             }
@@ -1262,7 +1263,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
         [TestMethod]
         public async Task TypedClientsExerciseServiceProtocols()
         {
-            if (PlatformOperatingSystem.IsLinux() && GetEffectiveUserID() != 0)
+            if (PlatformOperatingSystem.IsLinux() && LibC.geteuid() != 0)
             {
                 Assert.Inconclusive("The Linux client correctly requires the service process to run as root.");
             }
@@ -1864,13 +1865,6 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
         #endregion
 
         #region Private
-
-        /// <summary>
-        /// Retrieves the effective Linux user identifier.
-        /// </summary>
-        /// <returns>The effective Linux user identifier.</returns>
-        [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "geteuid")]
-        private static extern uint GetEffectiveUserID();
 
         /// <summary>
         /// Creates a test credential with a hashed authentication token.
