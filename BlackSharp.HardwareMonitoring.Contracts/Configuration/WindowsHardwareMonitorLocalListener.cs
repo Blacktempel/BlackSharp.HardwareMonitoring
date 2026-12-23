@@ -358,7 +358,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Configuration
                     mode |= FirstPipeInstance;
                 }
 
-                var handle = CreateNamedPipe(path, mode, RejectRemoteClients, UnlimitedPipeInstances, 0, 0, 0, ref attributes);
+                var handle = Kernel32.CreateNamedPipe(path, mode, RejectRemoteClients, UnlimitedPipeInstances, 0, 0, 0, ref attributes);
                 var error = Marshal.GetLastWin32Error();
 
                 try
@@ -389,7 +389,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Configuration
         /// <exception cref="AuthenticationException">The owner cannot be verified as SYSTEM or Administrators.</exception>
         private static void VerifyPipeOwner(SafePipeHandle handle)
         {
-            var error = GetSecurityInfo(handle, KernelObject, OwnerSecurityInformation,
+            var error = AdvApi32.GetSecurityInfo(handle, KernelObject, OwnerSecurityInformation,
                 out var owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out var descriptor);
 
             try
@@ -423,44 +423,6 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Configuration
         /// <param name="name">The generated pipe name.</param>
         /// <returns>The local Win32 device path.</returns>
         private static string GetPipePath(string name) => @"\\.\pipe\" + name;
-
-        #endregion
-
-        #region Imports
-
-        /// <summary>
-        /// Creates a Windows named pipe instance.
-        /// </summary>
-        /// <param name="name">The Win32 pipe path.</param>
-        /// <param name="openMode">The pipe access mode and handle flags.</param>
-        /// <param name="pipeMode">The transmission, read, wait, and remote-client mode flags.</param>
-        /// <param name="maximumInstances">The maximum instance count, or the Win32 unlimited-instance sentinel.</param>
-        /// <param name="outputBufferSize">The requested output buffer size in bytes.</param>
-        /// <param name="inputBufferSize">The requested input buffer size in bytes.</param>
-        /// <param name="defaultTimeout">The default wait timeout in milliseconds.</param>
-        /// <param name="attributes">The security descriptor and handle inheritance settings.</param>
-        /// <returns>The pipe handle, or an invalid handle on failure.</returns>
-        [DllImport("kernel32.dll", EntryPoint = "CreateNamedPipeW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-        private static extern SafePipeHandle CreateNamedPipe(
-            string name, uint openMode, uint pipeMode, uint maximumInstances, uint outputBufferSize,
-            uint inputBufferSize, uint defaultTimeout, ref SecurityAttributes attributes);
-
-        /// <summary>
-        /// Retrieves security information from an open Windows handle.
-        /// </summary>
-        /// <param name="handle">The object handle.</param>
-        /// <param name="objectType">The native object type identifier.</param>
-        /// <param name="information">The requested security information flags.</param>
-        /// <param name="owner">Receives the owner SID pointer within the descriptor.</param>
-        /// <param name="group">A pointer to the primary group output slot, or zero.</param>
-        /// <param name="dacl">A pointer to the discretionary ACL output slot, or zero.</param>
-        /// <param name="sacl">A pointer to the system ACL output slot, or zero.</param>
-        /// <param name="descriptor">Receives the security descriptor. Release it with <c>LocalFree</c>.</param>
-        /// <returns>Zero on success, or a Win32 error code.</returns>
-        [DllImport("advapi32.dll", ExactSpelling = true)]
-        private static extern uint GetSecurityInfo(
-            SafePipeHandle handle, int objectType, uint information, out IntPtr owner,
-            IntPtr group, IntPtr dacl, IntPtr sacl, out IntPtr descriptor);
 
         #endregion
     }
