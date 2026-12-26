@@ -18,6 +18,11 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Protocol.Messages
         public HardwareMonitorReportKind ReportKind { get; set; } = HardwareMonitorReportKind.Standard;
 
         /// <summary>
+        /// Gets or sets whether the service applied the requested report options.
+        /// </summary>
+        public bool SelectionApplied { get; set; }
+
+        /// <summary>
         /// Gets or sets the report text.
         /// </summary>
         public string ReportText { get; set; } = string.Empty;

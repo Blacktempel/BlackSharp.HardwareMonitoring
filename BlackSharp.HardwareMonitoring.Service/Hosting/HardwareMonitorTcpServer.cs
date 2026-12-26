@@ -1399,20 +1399,25 @@ namespace BlackSharp.HardwareMonitoring.Service.Hosting
                     RequirePermission(session, HardwareMonitorPermissions.ReadHardwareReports);
 
                     var reportRequest = request.ToMessage<GetHardwareReportProtocolMessage>();
+                    var reportOptions = reportRequest.Options
+                            ?? new HardwareMonitorReportOptions { ReportKind = reportRequest.ReportKind };
+
+                    reportOptions.Validate();
 
                     var report = await _service
-                        .GetHardwareReportAsync(reportRequest.ReportKind, cancellationToken)
+                        .GetHardwareReportAsync(reportOptions, cancellationToken)
                         .ConfigureAwait(false);
 
                     var reportResponse = new HardwareReportProtocolMessage
                     {
-                        RequestID  = request.RequestID,
-                        ReportKind = report.ReportKind,
-                        ReportText = report.ReportText,
-                        Snapshot   = report.Snapshot,
+                        RequestID        = request.RequestID,
+                        ReportKind       = report.ReportKind,
+                        ReportText       = report.ReportText,
+                        SelectionApplied = true,
+                        Snapshot         = report.Snapshot,
                     };
 
-                    Audit(session, $"{request.Kind}:{reportRequest.ReportKind}", true);
+                    Audit(session, $"{request.Kind}:{reportOptions.ReportKind}", true);
 
                     return reportResponse;
                 }

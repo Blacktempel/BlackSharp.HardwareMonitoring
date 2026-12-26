@@ -42,7 +42,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Reporting
             HardwareMonitorConnectionOptions connectionOptions,
             HardwareMonitorSubscriptionOptions subscriptionOptions)
         {
-            return AppendClientConfiguration(reportText, connectionOptions, subscriptionOptions, null);
+            return AppendClientConfiguration(reportText, connectionOptions, subscriptionOptions, null, null);
         }
 
         /// <summary>
@@ -52,16 +52,18 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Reporting
         /// <param name="connectionOptions">The connection options used by the operation.</param>
         /// <param name="subscriptionOptions">The subscription options used by the operation.</param>
         /// <param name="timingDiagnostics">The timing diagnostics used by the operation.</param>
+        /// <param name="options">The report options used by the operation.</param>
         /// <returns>The value produced by append client configuration.</returns>
         public static string AppendClientConfiguration(
             string reportText,
             HardwareMonitorConnectionOptions connectionOptions,
             HardwareMonitorSubscriptionOptions subscriptionOptions,
-            HardwareMonitorClientTimingDiagnostics timingDiagnostics)
+            HardwareMonitorClientTimingDiagnostics timingDiagnostics,
+            HardwareMonitorReportOptions options)
         {
             var builder = new StringBuilder();
 
-            AppendClientConfiguration(builder, connectionOptions, subscriptionOptions, timingDiagnostics);
+            AppendClientConfiguration(builder, connectionOptions, subscriptionOptions, timingDiagnostics, options);
 
             return InsertConfigurationAfterExecutionContext(reportText, builder.ToString());
         }
@@ -74,7 +76,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Reporting
         /// <returns>The value produced by append service configuration.</returns>
         public static string AppendServiceConfiguration(string reportText, HardwareMonitorServiceOptions serviceOptions)
         {
-            return AppendServiceConfiguration(reportText, serviceOptions, null);
+            return AppendServiceConfiguration(reportText, serviceOptions, null, null);
         }
 
         /// <summary>
@@ -83,15 +85,17 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Reporting
         /// <param name="reportText">The report text used by the operation.</param>
         /// <param name="serviceOptions">The service options used by the operation.</param>
         /// <param name="timingDiagnostics">The timing diagnostics used by the operation.</param>
+        /// <param name="options">The report options used by the operation.</param>
         /// <returns>The value produced by append service configuration.</returns>
         public static string AppendServiceConfiguration(
             string reportText,
             HardwareMonitorServiceOptions serviceOptions,
-            HardwareMonitorServiceTimingDiagnostics timingDiagnostics)
+            HardwareMonitorServiceTimingDiagnostics timingDiagnostics,
+            HardwareMonitorReportOptions options)
         {
             var builder = new StringBuilder();
 
-            AppendServiceConfiguration(builder, serviceOptions, timingDiagnostics);
+            AppendServiceConfiguration(builder, serviceOptions, timingDiagnostics, options);
 
             return InsertConfigurationAfterExecutionContext(reportText, builder.ToString());
         }
@@ -108,7 +112,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Reporting
         {
             var builder = new StringBuilder();
 
-            AppendClientConfiguration(builder, connectionOptions, subscriptionOptions, null);
+            AppendClientConfiguration(builder, connectionOptions, subscriptionOptions, null, null);
 
             return builder.ToString();
         }
@@ -122,7 +126,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Reporting
         {
             var builder = new StringBuilder();
 
-            AppendServiceConfiguration(builder, serviceOptions, null);
+            AppendServiceConfiguration(builder, serviceOptions, null, null);
 
             return builder.ToString();
         }
@@ -138,11 +142,13 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Reporting
         /// <param name="connectionOptions">The connection options used by the operation.</param>
         /// <param name="subscriptionOptions">The subscription options used by the operation.</param>
         /// <param name="timingDiagnostics">The timing diagnostics used by the operation.</param>
+        /// <param name="options">The report options used by the operation.</param>
         private static void AppendClientConfiguration(
             StringBuilder builder,
             HardwareMonitorConnectionOptions connectionOptions,
             HardwareMonitorSubscriptionOptions subscriptionOptions,
-            HardwareMonitorClientTimingDiagnostics timingDiagnostics)
+            HardwareMonitorClientTimingDiagnostics timingDiagnostics,
+            HardwareMonitorReportOptions options)
         {
             builder.AppendLine("HardwareMonitorClientConfiguration");
             StringBuilderUtilities.AppendLine(builder, 1, "ConnectionOptions");
@@ -154,7 +160,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Reporting
             else
             {
                 // Authentication material must never appear in support reports, even when other connection data is shown.
-                StringBuilderUtilities.AppendLine(builder, 2, nameof(connectionOptions.Host                           ) + ": " + FormatText(connectionOptions.Host)                                                );
+                StringBuilderUtilities.AppendLine(builder, 2, nameof(connectionOptions.Host                           ) + ": " + FormatText(options?.IncludeComputerName == true ? connectionOptions.Host : null)  );
                 StringBuilderUtilities.AppendLine(builder, 2, nameof(connectionOptions.Port                           ) + ": " + connectionOptions.Port.ToString(CultureInfo.InvariantCulture)                     );
                 StringBuilderUtilities.AppendLine(builder, 2, nameof(connectionOptions.AuthenticationToken            ) + ": " + RedactSecret(connectionOptions.AuthenticationToken)                               );
                 StringBuilderUtilities.AppendLine(builder, 2, nameof(connectionOptions.UseTLS                         ) + ": " + connectionOptions.UseTLS                                                          );
@@ -277,10 +283,12 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Reporting
         /// <param name="builder">The builder used by the operation.</param>
         /// <param name="serviceOptions">The service options used by the operation.</param>
         /// <param name="timingDiagnostics">The timing diagnostics used by the operation.</param>
+        /// <param name="options">The report options used by the operation.</param>
         private static void AppendServiceConfiguration(
             StringBuilder builder,
             HardwareMonitorServiceOptions serviceOptions,
-            HardwareMonitorServiceTimingDiagnostics timingDiagnostics)
+            HardwareMonitorServiceTimingDiagnostics timingDiagnostics,
+            HardwareMonitorReportOptions options)
         {
             builder.AppendLine("HardwareMonitorServiceConfiguration");
 
@@ -291,12 +299,12 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Reporting
                 return;
             }
 
-            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.Host                     ) + ": " + FormatText(serviceOptions.Host)                              );
-            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.Port                     ) + ": " + serviceOptions.Port.ToString(CultureInfo.InvariantCulture)   );
-            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.Language                 ) + ": " + FormatText(serviceOptions.Language)                          );
-            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.LogLevel                 ) + ": " + serviceOptions.LogLevel                                      );
-            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.EnableIoctlLogging       ) + ": " + serviceOptions.EnableIoctlLogging                            );
-            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.ServiceUpdateInterval    ) + ": " + serviceOptions.ServiceUpdateInterval                         );
+            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.Host                     ) + ": " + FormatText(options?.IncludeComputerName == true ? serviceOptions.Host : null) );
+            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.Port                     ) + ": " + serviceOptions.Port.ToString(CultureInfo.InvariantCulture)                    );
+            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.Language                 ) + ": " + FormatText(serviceOptions.Language)                                           );
+            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.LogLevel                 ) + ": " + serviceOptions.LogLevel                                                       );
+            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.EnableIoctlLogging       ) + ": " + serviceOptions.EnableIoctlLogging                                             );
+            StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.ServiceUpdateInterval    ) + ": " + serviceOptions.ServiceUpdateInterval                                          );
 
             StringBuilderUtilities.AppendLine(builder, 1, nameof(serviceOptions.HardwareCategoryUpdateIntervals));
             AppendHardwareCategoryUpdateIntervals(builder, 2, serviceOptions.HardwareCategoryUpdateIntervals);

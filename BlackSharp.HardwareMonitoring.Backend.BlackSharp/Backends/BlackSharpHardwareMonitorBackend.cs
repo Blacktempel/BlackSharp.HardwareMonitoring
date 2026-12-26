@@ -396,11 +396,21 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
         }
 
         /// <inheritdoc/>
-        public async Task<HardwareMonitorReportResult> GetHardwareReportAsync(
+        public Task<HardwareMonitorReportResult> GetHardwareReportAsync(
             HardwareMonitorReportKind reportKind,
             CancellationToken cancellationToken)
         {
+            return GetHardwareReportAsync(new HardwareMonitorReportOptions { ReportKind = reportKind }, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public async Task<HardwareMonitorReportResult> GetHardwareReportAsync(
+            HardwareMonitorReportOptions options,
+            CancellationToken cancellationToken)
+        {
             ThrowIfDisposed();
+
+            options.Validate();
 
             // Serialize report generation with refresh and fan-control operations because they share one monitor instance.
             await _monitorSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -444,8 +454,15 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
 
                 var reportOptions = new HardwareReportOptions
                 {
-                    IncludeSMBIOSData        = reportKind == HardwareMonitorReportKind.Extended,
-                    IncludeSMBusDiagnostics = true,
+                    HardwareTypes           = options.IncludesAllCategories
+                                            ? null
+                                            : options.Categories.Select(BlackSharpHardwareMonitorModelMapper.MapHardwareType).ToArray(),
+                    IncludeComputerName     = options.IncludeComputerName,
+                    IncludeUserName         = options.IncludeUserName,
+                    IncludeSMBIOSData       = options.ReportKind == HardwareMonitorReportKind.Extended
+                                           && options.Categories.Contains(MonitorHardwareKind.Firmware),
+                    IncludeSMBusDiagnostics = options.Categories.Contains(MonitorHardwareKind.Memory)
+                                           || options.Categories.Contains(MonitorHardwareKind.SuperIO),
                 };
 
                 var reportText = await _host.ReadMonitorReportAsync(
@@ -468,14 +485,17 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends
 
                 UpdateProtocolTimingDiagnostics();
 
+                var configuration = HardwareMonitorConfigurationReportBuilder.AppendServiceConfiguration(
+                    reportText,
+                    _serviceOptions,
+                    _timingDiagnostics,
+                    options);
+
                 return new HardwareMonitorReportResult
                 {
-                    ReportText = HardwareMonitorConfigurationReportBuilder.AppendServiceConfiguration(
-                        reportText,
-                        _serviceOptions,
-                        _timingDiagnostics),
-                    ReportKind = reportKind,
-                    Snapshot   = _currentSnapshot,
+                    ReportText = reportOptions.MaskIdentities(configuration),
+                    ReportKind = options.ReportKind,
+                    Snapshot   = HardwareReportSnapshot.Select(_currentSnapshot, options, reportOptions),
                 };
             }
             finally

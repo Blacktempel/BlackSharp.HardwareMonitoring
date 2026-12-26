@@ -546,6 +546,12 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Runtime
             }
 
             /// <inheritdoc/>
+            public Task<HardwareMonitorReportResult> GetHardwareReportAsync(HardwareMonitorReportOptions options, CancellationToken cancellationToken)
+            {
+                throw new NotSupportedException();
+            }
+
+            /// <inheritdoc/>
             public Task<ACPITableSnapshot> GetACPITablesAsync(CancellationToken cancellationToken)
             {
                 return Task.FromResult(new ACPITableSnapshot());

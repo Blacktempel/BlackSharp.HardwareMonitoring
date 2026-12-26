@@ -46,6 +46,14 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Protocol
         Task<HardwareMonitorReportResult> GetHardwareReportAsync(HardwareMonitorReportKind reportKind, CancellationToken cancellationToken);
 
         /// <summary>
+        /// Collects a report for the selected hardware categories.
+        /// </summary>
+        /// <param name="options">The report scope and identity settings.</param>
+        /// <param name="cancellationToken">Cancels report collection.</param>
+        /// <returns>The report with its matching snapshot.</returns>
+        Task<HardwareMonitorReportResult> GetHardwareReportAsync(HardwareMonitorReportOptions options, CancellationToken cancellationToken);
+
+        /// <summary>
         /// Retrieves raw ACPI tables from the machine running the monitoring service.
         /// </summary>
         /// <param name="cancellationToken">A token used to cancel the read.</param>

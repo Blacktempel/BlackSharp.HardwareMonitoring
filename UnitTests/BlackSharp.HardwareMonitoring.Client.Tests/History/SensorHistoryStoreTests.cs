@@ -246,9 +246,11 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.History
             // Act
             store.AddSnapshot(snapshot);
             var captured = store.Capture();
+            var selected = store.Capture(new HashSet<string> { "nested" });
 
             // Assert
             Assert.HasCount(3, captured);
+            Assert.AreEqual("load", selected.Single().SensorID);
 
             Assert.IsTrue(captured.Any(series => series.HardwareID == "first" && series.SensorID == "temperature"));
             Assert.IsTrue(captured.Any(series => series.HardwareID == "first" && series.SensorID == "voltage"));

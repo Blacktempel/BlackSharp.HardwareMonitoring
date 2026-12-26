@@ -357,13 +357,28 @@ namespace BlackSharp.HardwareMonitoring.Client.Transport
         }
 
         /// <inheritdoc/>
-        public async Task<HardwareMonitorReportResult> GetHardwareReportAsync(
+        public Task<HardwareMonitorReportResult> GetHardwareReportAsync(
             HardwareMonitorReportKind reportKind,
             CancellationToken cancellationToken)
         {
+            return GetHardwareReportAsync(new HardwareMonitorReportOptions { ReportKind = reportKind }, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public async Task<HardwareMonitorReportResult> GetHardwareReportAsync(
+            HardwareMonitorReportOptions options,
+            CancellationToken cancellationToken)
+        {
+            options.Validate();
+
             var response = await SendRequestAsync<HardwareReportProtocolMessage>(
-                new GetHardwareReportProtocolMessage { ReportKind = reportKind },
+                new GetHardwareReportProtocolMessage { ReportKind = options.ReportKind, Options = options },
                 cancellationToken).ConfigureAwait(false);
+
+            if (!response.SelectionApplied || response.ReportKind != options.ReportKind)
+            {
+                throw new InvalidDataException("The service did not confirm the requested hardware report options.");
+            }
 
             if (response.Snapshot == null)
             {
@@ -376,7 +391,8 @@ namespace BlackSharp.HardwareMonitoring.Client.Transport
                     response.ReportText ?? string.Empty,
                     _connectionOptions,
                     CreateSubscriptionOptions(),
-                    CreateTimingDiagnostics()),
+                    CreateTimingDiagnostics(),
+                    options),
                 ReportKind = response.ReportKind,
                 Snapshot   = response.Snapshot,
             };

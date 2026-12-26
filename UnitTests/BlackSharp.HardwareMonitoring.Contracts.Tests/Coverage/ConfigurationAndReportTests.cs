@@ -3,6 +3,7 @@
 using BlackSharp.HardwareMonitoring.Contracts.Configuration;
 using BlackSharp.HardwareMonitoring.Contracts.Protocol;
 using BlackSharp.HardwareMonitoring.Contracts.Reporting;
+using BlackSharp.HardwareMonitoring.Contracts.Telemetry;
 using System.Reflection;
 
 namespace BlackSharp.HardwareMonitoring.Contracts.Tests.Coverage
@@ -14,6 +15,25 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Tests.Coverage
     public sealed class ConfigurationAndReportTests
     {
         #region Public
+
+        /// <summary>
+        /// Verifies that an invalid category selection cannot trigger a report.
+        /// </summary>
+        [TestMethod]
+        public void ReportSelectionRejectsInvalidCategories()
+        {
+            // Arrange
+            var empty     = new HardwareMonitorReportOptions { Categories = [] };
+            var duplicate = new HardwareMonitorReportOptions { Categories = [HardwareKind.GPU, HardwareKind.GPU] };
+            var unknown   = new HardwareMonitorReportOptions { Categories = [HardwareKind.Unknown] };
+            var missing   = new HardwareMonitorReportOptions { Categories = null };
+
+            // Act and assert
+            Assert.ThrowsExactly<ArgumentException>(empty    .Validate);
+            Assert.ThrowsExactly<ArgumentException>(duplicate.Validate);
+            Assert.ThrowsExactly<ArgumentException>(unknown  .Validate);
+            Assert.ThrowsExactly<ArgumentException>(missing  .Validate);
+        }
 
         /// <summary>
         /// Verifies that editing a cloned profile cannot change the original connection or hardware options.
@@ -73,6 +93,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Tests.Coverage
                 AllowUntrustedServerCertificate = true,
                 MaximumConnectionAttempts       = 7,
             };
+
             var subscriptionOptions = new HardwareMonitorSubscriptionOptions
             {
                 UpdateMode           = HardwareMonitorUpdateMode.FullSnapshot,
@@ -81,6 +102,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Tests.Coverage
                 IncludeHiddenSensors = true,
                 HardwareOptions      = new HardwareMonitorHardwareOptions(),
             };
+
             var serviceOptions = new HardwareMonitorServiceOptions
             {
                 Host                      = "0.0.0.0",
@@ -100,6 +122,7 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Tests.Coverage
                 ServerCertificatePassword = "certificate-secret",
                 HardwareOptions           = new HardwareMonitorHardwareOptions(),
             };
+
             var clientTiming  = CreatePopulatedDiagnostics<HardwareMonitorClientTimingDiagnostics>();
             var serviceTiming = CreatePopulatedDiagnostics<HardwareMonitorServiceTimingDiagnostics>();
             var report = string.Join(
@@ -115,16 +138,21 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Tests.Coverage
             var clientConfiguration = HardwareMonitorConfigurationReportBuilder.BuildClientConfiguration(
                 connectionOptions,
                 subscriptionOptions);
+
             var serviceConfiguration = HardwareMonitorConfigurationReportBuilder.BuildServiceConfiguration(serviceOptions);
+
             var clientReport = HardwareMonitorConfigurationReportBuilder.AppendClientConfiguration(
                 report,
                 connectionOptions,
                 subscriptionOptions,
-                clientTiming);
+                clientTiming,
+                null);
+
             var serviceReport = HardwareMonitorConfigurationReportBuilder.AppendServiceConfiguration(
                 report,
                 serviceOptions,
-                serviceTiming);
+                serviceTiming,
+                null);
 
             // Assert
             StringAssert.Contains(clientConfiguration, "server.example");

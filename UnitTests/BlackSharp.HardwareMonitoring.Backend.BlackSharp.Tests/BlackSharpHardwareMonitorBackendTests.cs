@@ -3,6 +3,7 @@
 using BlackSharp.Core.Logging;
 using BlackSharp.Driver.Logging;
 using BlackSharp.Driver.Services.Linux;
+using BlackSharp.Hardware.Abstractions.Enums;
 using BlackSharp.Hardware.Abstractions.Logging;
 using BlackSharp.Hardware.Localization;
 using BlackSharp.Hardware.Reporting;
@@ -10,6 +11,7 @@ using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Backends;
 using BlackSharp.HardwareMonitoring.Backend.BlackSharp.Factories;
 using BlackSharp.HardwareMonitoring.Contracts.Configuration;
 using BlackSharp.HardwareMonitoring.Contracts.Protocol;
+using BlackSharp.HardwareMonitoring.Contracts.Telemetry;
 using BlackSharp.HardwareMonitoring.Service.Backends;
 using System.Globalization;
 using HardwareMonitorEngine = BlackSharp.Hardware.HardwareMonitor;
@@ -236,6 +238,78 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => backend.RediscoveryInterval = TimeSpan.FromMilliseconds(1));
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => backend.RediscoveryInterval = TimeSpan.FromDays(365));
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => backend.RediscoveryInterval = TimeSpan.FromTicks(-1));
+        }
+
+        /// <summary>
+        /// Verifies that a CPU report applies the requested identities to the native collector.
+        /// </summary>
+        [TestMethod]
+        public async Task ReportSelectionReachesNativeCollector()
+        {
+            // Arrange
+            var host = new TestMonitorHost();
+
+            using var backend = new BlackSharpHardwareMonitorBackend(null, host)
+            {
+                HardwareOptions = CreateDisabledOptions(),
+            };
+
+            var options = new HardwareMonitorReportOptions
+            {
+                Categories      = [HardwareKind.CPU],
+                IncludeUserName = true,
+                ReportKind      = HardwareMonitorReportKind.Extended,
+            };
+
+            // Act
+            var report = await backend.GetHardwareReportAsync(options, CancellationToken.None);
+            var native = host.ReportOptions.Single();
+
+            // Assert
+            CollectionAssert.AreEqual(new[] { HardwareType.CPU }, native.HardwareTypes);
+
+            Assert.IsTrue(native.IncludeUserName);
+            Assert.IsFalse(native.IncludeComputerName);
+            Assert.IsFalse(native.IncludeSMBIOSData);
+            Assert.IsFalse(native.IncludeSMBusDiagnostics);
+
+            Assert.Contains("UserName: ", report.ReportText);
+            Assert.IsFalse(report.ReportText.Contains("MachineName: "));
+            Assert.AreNotSame(backend.CurrentSnapshot, report.Snapshot);
+        }
+
+        /// <summary>
+        /// Verifies that selected descendants survive the removal of their parent from the exported snapshot.
+        /// </summary>
+        [TestMethod]
+        public void ReportSnapshotExcludesUnselectedDevices()
+        {
+            // Arrange
+            var gpu = new HardwareModel { HardwareID = "gpu", HardwareKind = HardwareKind.GPU };
+            var cpu = new HardwareModel { HardwareID = "cpu", HardwareKind = HardwareKind.CPU };
+
+            var board = new HardwareModel
+            {
+                HardwareID   = "board",
+                HardwareKind = HardwareKind.Other,
+                SubHardware  = [cpu, gpu],
+            };
+
+            var snapshot = new HardwareMonitorSnapshot
+            {
+                Hardware        = [board],
+                SMBusCandidates = [new SMBusCandidateModel()],
+            };
+
+            var options = new HardwareMonitorReportOptions { Categories = [HardwareKind.GPU] };
+
+            // Act
+            var selected = HardwareReportSnapshot.Select(snapshot, options, new HardwareReportOptions());
+
+            // Assert
+            Assert.AreEqual("gpu", selected.Hardware.Single().HardwareID);
+            Assert.IsEmpty(selected.SMBusCandidates);
+            Assert.HasCount(2, snapshot.Hardware.Single().SubHardware);
         }
 
         /// <summary>
@@ -490,6 +564,7 @@ namespace BlackSharp.HardwareMonitoring.Backend.BlackSharp.Tests
                 // Render a report with only the diagnostics available to the empty monitor.
                 var reportOptions = new HardwareReportOptions
                 {
+                    HardwareTypes           = options.HardwareTypes,
                     IncludeSMBusDiagnostics = options.IncludeSMBusDiagnostics,
                     IncludeComputerName     = options.IncludeComputerName,
                     IncludeUserName         = options.IncludeUserName,

@@ -71,16 +71,18 @@ namespace BlackSharp.HardwareMonitoring.Client.History
         #region Public
 
         /// <summary>
-        /// Copies every retained history while holding the same lock used by live updates.
+        /// Copies the retained sensor histories.
         /// </summary>
-        /// <returns>An independent snapshot of all sensor series.</returns>
-        public SensorHistorySeries[] Capture()
+        /// <param name="hardwareIDs">The selected devices. Null includes all devices.</param>
+        /// <returns>An independent snapshot of the selected sensor series.</returns>
+        public SensorHistorySeries[] Capture(ISet<string> hardwareIDs = null)
         {
             lock (_synchronizationRoot)
             {
                 Trim(DateTime.UtcNow - Duration);
 
                 return _histories
+                    .Where(hardware => hardwareIDs == null || hardwareIDs.Contains(hardware.Key))
                     .SelectMany(hardware => hardware.Value.Select(sensor => new SensorHistorySeries
                     {
                         HardwareID = hardware.Key,

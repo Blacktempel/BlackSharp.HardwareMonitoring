@@ -17,6 +17,11 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Protocol.Messages
         /// </summary>
         public HardwareMonitorReportKind ReportKind { get; set; } = HardwareMonitorReportKind.Standard;
 
+        /// <summary>
+        /// Gets or sets the requested report scope.
+        /// </summary>
+        public HardwareMonitorReportOptions Options { get; set; }
+
         #endregion
     }
 }

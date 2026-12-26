@@ -1286,8 +1286,10 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                     CreateCredential("admin", "Administrator", HardwareMonitorAccessRole.Administrator, adminToken),
                 },
             };
+
             var localServiceManager = new TestLocalServiceManager();
             var optionsPersistence  = new TestLanguagePolicy();
+            var backend             = new TestBackend(false);
 
             using var localListener = new TestLocalListener();
 
@@ -1295,7 +1297,7 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 options,
                 new IHardwareMonitorBackendFactory[]
                 {
-                    new TestBackendFactory(),
+                    new TestBackendFactory(backend),
                 },
                 localListener,
                 optionsPersistence,
@@ -1402,10 +1404,20 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
                 Assert.IsEmpty(await client.GetSensorWarningRulesAsync(requestToken));
 
                 var report = await client.GetHardwareReportAsync(
-                    HardwareMonitorReportKind.Extended,
+                    new HardwareMonitorReportOptions
+                    {
+                        Categories      = [HardwareKind.Memory],
+                        IncludeUserName = true,
+                        ReportKind      = HardwareMonitorReportKind.Extended,
+                    },
                     requestToken);
 
                 Assert.AreEqual(HardwareMonitorReportKind.Extended, report.ReportKind);
+                Assert.AreEqual(HardwareKind.Memory, backend.LastReportOptions.Categories.Single());
+
+                Assert.IsTrue(backend.LastReportOptions.IncludeUserName);
+                Assert.IsFalse(backend.LastReportOptions.IncludeComputerName);
+                Assert.IsFalse(report.ReportText.Contains(connectionOptions.Host));
 
                 StringAssert.Contains(report.ReportText, "Test hardware report");
                 StringAssert.Contains(report.ReportText, "HardwareMonitorClientConfiguration");
@@ -2525,17 +2537,32 @@ namespace BlackSharp.HardwareMonitoring.Service.Tests.Hosting
             {
             }
 
+            /// <summary>
+            /// Gets the last report selection received by the backend.
+            /// </summary>
+            public HardwareMonitorReportOptions LastReportOptions { get; private set; }
+
             /// <inheritdoc/>
             public Task<HardwareMonitorReportResult> GetHardwareReportAsync(
                 HardwareMonitorReportKind reportKind,
                 CancellationToken cancellationToken)
             {
+                return GetHardwareReportAsync(new HardwareMonitorReportOptions { ReportKind = reportKind }, cancellationToken);
+            }
+
+            /// <inheritdoc/>
+            public Task<HardwareMonitorReportResult> GetHardwareReportAsync(
+                HardwareMonitorReportOptions options,
+                CancellationToken cancellationToken)
+            {
                 cancellationToken.ThrowIfCancellationRequested();
+
+                LastReportOptions = options;
 
                 return Task.FromResult(new HardwareMonitorReportResult
                 {
                     ReportText = "Test hardware report",
-                    ReportKind = reportKind,
+                    ReportKind = options.ReportKind,
                     Snapshot   = CurrentSnapshot,
                 });
             }
