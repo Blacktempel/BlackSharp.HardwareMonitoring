@@ -123,8 +123,11 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Tests.Coverage
                 HardwareOptions           = new HardwareMonitorHardwareOptions(),
             };
 
+            var reportOptions = new HardwareMonitorReportOptions { IncludeComputerName = true };
+
             var clientTiming  = CreatePopulatedDiagnostics<HardwareMonitorClientTimingDiagnostics>();
             var serviceTiming = CreatePopulatedDiagnostics<HardwareMonitorServiceTimingDiagnostics>();
+
             var report = string.Join(
                 Environment.NewLine,
                 "ExecutionContext",
@@ -146,25 +149,35 @@ namespace BlackSharp.HardwareMonitoring.Contracts.Tests.Coverage
                 connectionOptions,
                 subscriptionOptions,
                 clientTiming,
-                null);
+                reportOptions);
 
             var serviceReport = HardwareMonitorConfigurationReportBuilder.AppendServiceConfiguration(
                 report,
                 serviceOptions,
                 serviceTiming,
-                null);
+                reportOptions);
 
             // Assert
-            StringAssert.Contains(clientConfiguration, "server.example");
+            StringAssert.Contains(clientConfiguration, "Host: (null)");
+            Assert.IsFalse(clientConfiguration.Contains(connectionOptions.Host));
             StringAssert.Contains(clientConfiguration, "(redacted, length=13)");
 
             StringAssert.DoesNotMatch(clientConfiguration, new System.Text.RegularExpressions.Regex("client-secret"));
+
+            StringAssert.Contains(serviceConfiguration, "Host: (null)");
+            Assert.IsFalse(serviceConfiguration.Contains(serviceOptions.Host));
 
             StringAssert.Contains(serviceConfiguration, "certificate.pfx");
             StringAssert.Contains(serviceConfiguration, "(redacted, length=18)");
             StringAssert.Contains(serviceConfiguration, "ServiceStartupPriority: High");
 
             StringAssert.DoesNotMatch(serviceConfiguration, new System.Text.RegularExpressions.Regex("certificate-secret"));
+
+            StringAssert.Contains(clientReport, "Host: server.example");
+            StringAssert.Contains(serviceReport, "Host: 0.0.0.0");
+
+            Assert.IsFalse(clientReport.Contains(connectionOptions.AuthenticationToken));
+            Assert.IsFalse(serviceReport.Contains(serviceOptions.ServerCertificatePassword));
 
             StringAssert.Contains(clientReport , nameof(HardwareMonitorClientTimingDiagnostics .LastConnectDurationMilliseconds ));
             StringAssert.Contains(clientReport , nameof(HardwareMonitorHardwareOptions         .MissingSensorValueStaleThreshold));
