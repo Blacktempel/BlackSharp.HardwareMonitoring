@@ -42,13 +42,14 @@ namespace BlackSharp.HardwareMonitoring.Client.Compatibility
         }
 
         /// <summary>
-        /// Connects a TCP client while preserving cancellation support on older target frameworks.
+        /// Connects a TCP client to the specified host and port.
         /// </summary>
         /// <param name="client">The client to connect.</param>
         /// <param name="host">The destination host.</param>
         /// <param name="port">The destination port.</param>
         /// <param name="cancellationToken">A token that signals when the operation should be canceled.</param>
         /// <returns>A task representing the asynchronous operation.</returns>
+        /// <exception cref="OperationCanceledException">The connection attempt was canceled.</exception>
         public static async Task ConnectAsync(
             TcpClient client,
             string host,
@@ -62,13 +63,23 @@ namespace BlackSharp.HardwareMonitoring.Client.Compatibility
             {
                 try
                 {
-                    await client.ConnectAsync(host, port).ConfigureAwait(false);
+                    if (System.Net.IPAddress.TryParse(host, out var address))
+                    {
+                        await client.ConnectAsync(address, port).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await client.ConnectAsync(host, port).ConfigureAwait(false);
+                    }
                 }
                 catch (Exception) when (cancellationToken.IsCancellationRequested)
                 {
                     throw new OperationCanceledException(cancellationToken);
                 }
             }
+
+            // The cancellation callback can close the socket as the connection completes.
+            cancellationToken.ThrowIfCancellationRequested();
 #endif
         }
 

@@ -495,23 +495,7 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.Transport
             using var stopAccept = timeout.Token.Register(listener.Stop);
             var port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
-            var serverTask = Task.Run(async () =>
-            {
-                using var serverClient = await listener.AcceptTcpClientAsync();
-                using var stream       = serverClient.GetStream();
-                using var stopClient   = timeout.Token.Register(serverClient.Dispose);
-                var helloRequest       = await HardwareMonitorProtocolStream.ReadMessageAsync(stream, timeout.Token);
-
-                helloResponse.RequestID = helloRequest.RequestID;
-                await HardwareMonitorProtocolStream.WriteMessageAsync(stream, helloResponse, timeout.Token);
-
-                if (requestResponse != null)
-                {
-                    var request = await HardwareMonitorProtocolStream.ReadMessageAsync(stream, timeout.Token);
-                    requestResponse.RequestID = request.RequestID;
-                    await HardwareMonitorProtocolStream.WriteMessageAsync(stream, requestResponse, timeout.Token);
-                }
-            });
+            var serverTask = RespondOnceAsync(listener, helloResponse, requestResponse, timeout.Token);
 
             try
             {
@@ -521,6 +505,37 @@ namespace BlackSharp.HardwareMonitoring.Client.Tests.Transport
             finally
             {
                 await StopTestServerAsync(timeout, serverTask);
+            }
+        }
+
+        /// <summary>
+        /// Replies to the Hello message on one connection.
+        /// Sends a second response when a request response is supplied.
+        /// </summary>
+        /// <param name="listener">The listening TCP endpoint.</param>
+        /// <param name="helloResponse">The reply to the Hello message.</param>
+        /// <param name="requestResponse">The reply to the next request, or null for a Hello exchange only.</param>
+        /// <param name="cancellationToken">Cancels the exchange by closing the accepted socket.</param>
+        /// <returns>A task that completes when the exchange ends.</returns>
+        private static async Task RespondOnceAsync(
+            TcpListener listener,
+            HardwareMonitorProtocolMessage helloResponse,
+            HardwareMonitorProtocolMessage requestResponse,
+            CancellationToken cancellationToken)
+        {
+            using var serverClient = await listener.AcceptTcpClientAsync();
+            using var stream       = serverClient.GetStream();
+            using var stopClient   = cancellationToken.Register(serverClient.Dispose);
+            var helloRequest       = await HardwareMonitorProtocolStream.ReadMessageAsync(stream, cancellationToken);
+
+            helloResponse.RequestID = helloRequest.RequestID;
+            await HardwareMonitorProtocolStream.WriteMessageAsync(stream, helloResponse, cancellationToken);
+
+            if (requestResponse != null)
+            {
+                var request = await HardwareMonitorProtocolStream.ReadMessageAsync(stream, cancellationToken);
+                requestResponse.RequestID = request.RequestID;
+                await HardwareMonitorProtocolStream.WriteMessageAsync(stream, requestResponse, cancellationToken);
             }
         }
 
